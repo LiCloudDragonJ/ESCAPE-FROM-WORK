@@ -34,6 +34,8 @@ namespace EscapeFromWork.EditorTools
         static readonly Color32 DoorCol = new Color32(0xF2, 0xF5, 0xF8, 255);
         static readonly Color32 ExtractionCol = new Color32(0x6B, 0xE0, 0x8A, 255);
         static readonly Color32 SpawnCol = new Color32(0x6B, 0xA8, 0xE0, 255);
+        /// <summary>WP3d 区域过渡带（金）。</summary>
+        static readonly Color32 TransitionFill = new Color32(0xC9, 0xA2, 0x27, 255);
 
         [MenuItem("Escape From Work/Survey/Capture Plans And Maps")]
         public static void CapturePlans()
@@ -48,6 +50,8 @@ namespace EscapeFromWork.EditorTools
                 Save(Path() + "plan-" + seeds[i] + "-corridor.png", RenderCorridorCloseUp(plan, 1200, 700));
                 // WP3b：区域分区图（新文件，不影响既有三张图）
                 Save(Path() + "plan-" + seeds[i] + "-zones.png", RenderZones(plan, 2400, 1920));
+                // WP3d：过渡带专图（新文件）
+                Save(Path() + "plan-" + seeds[i] + "-transition.png", RenderTransitions(plan, 2400, 1920));
                 Debug.Log(string.Format("[Survey] seed={0} rooms={1} corridors={2} openings={3} extractions={4}",
                     seeds[i], plan.Rooms.Count, plan.Corridors.Count, plan.CorridorOpenings.Count, plan.Extractions.Count));
             }
@@ -86,8 +90,9 @@ namespace EscapeFromWork.EditorTools
                 plan.Corridors.AddRange(plan.ZoneBoundaries);
                 ZoneFill.Fill(plan, spec, new System.Random(seed * 4517 + 97));
 
-                Save(Path() + "plan-" + seed + "-zonefill.png", RenderPlan(plan, 2400, 1920));
+                Save(Path() + "plan-" + seed + "-zonefill.png", RenderPlan(plan, 2400, 1920, true));
                 Save(Path() + "plan-" + seed + "-zonefill-zones.png", RenderZones(plan, 2400, 1920));
+                Save(Path() + "plan-" + seed + "-transition.png", RenderTransitions(plan, 2400, 1920));
                 ZoneFill.ZoneFillStats st = default(ZoneFill.ZoneFillStats);
                 List<ZoneFill.ZoneFillStats> stats = ZoneFill.LastStats;
                 for (int s = 0; s < stats.Count; s++)
@@ -121,6 +126,15 @@ namespace EscapeFromWork.EditorTools
 
         static Texture2D RenderPlan(FloorPlan plan, int W, int H)
         {
+            return RenderPlan(plan, W, H, false);
+        }
+
+        /// <summary>
+        /// drawTransitions 默认关：既有 plan-N.png / -map.png / -corridor.png 的渲染路径必须逐字节不变，
+        /// 只有区域先行预览（CaptureZoneFill）才把过渡带画进来。新的 plan-N-transition.png 走 RenderTransitions。
+        /// </summary>
+        static Texture2D RenderPlan(FloorPlan plan, int W, int H, bool drawTransitions)
+        {
             Color32[] px = new Color32[W * H];
             for (int i = 0; i < px.Length; i++) px[i] = Bg;
 
@@ -136,6 +150,17 @@ namespace EscapeFromWork.EditorTools
                 Corridor c = plan.Corridors[i];
                 Color32 col = c.Vestibule ? CorrVest : (c.Service ? CorrService : CorrMain);
                 FillSpace(px, W, H, c.Rect, c.Outline, sx, sy, 0f, 0f, col);
+            }
+
+            // 区域过渡带：走廊之后、房间之前（只在预览路径出现）
+            if (drawTransitions)
+            {
+                for (int i = 0; i < plan.Transitions.Count; i++)
+                {
+                    ZoneTransition t = plan.Transitions[i];
+                    if (t.Poly == null || t.Poly.Length < 3) continue;
+                    FillSpace(px, W, H, PolyGeom.BoundsOf(t.Poly), t.Poly, sx, sy, 0f, 0f, TransitionFill);
+                }
             }
 
             // 核心筒 / 楼梯
@@ -551,6 +576,14 @@ namespace EscapeFromWork.EditorTools
                 FillSpace(px, W, H, c.Rect, c.Outline, sx, sy, 0f, 0f, ZoneBoundaryFill);
             }
 
+            // WP3d 过渡带：金色半透明覆盖（压在走廊之上：重叠部分归过渡带）
+            for (int i = 0; i < plan.Transitions.Count; i++)
+            {
+                ZoneTransition t = plan.Transitions[i];
+                if (t.Poly == null || t.Poly.Length < 3) continue;
+                FillSpaceBlend(px, W, H, PolyGeom.BoundsOf(t.Poly), t.Poly, sx, sy, TransitionFill, 0.75f);
+            }
+
             DrawEnvelopeOutline(px, W, H, plan, sx, sy, Wall);
 
             Texture2D tex = new Texture2D(W, H, TextureFormat.RGBA32, false);
@@ -558,6 +591,78 @@ namespace EscapeFromWork.EditorTools
             tex.SetPixels32(px);
             tex.Apply();
             return tex;
+        }
+
+        /// <summary>
+        /// WP3d 过渡带专图：只画楼板（压暗）+ 区域轮廓 + 过渡带（金），用来检查过渡带的分布与尺寸。
+        /// </summary>
+        static Texture2D RenderTransitions(FloorPlan plan, int W, int H)
+        {
+            Color32[] px = new Color32[W * H];
+            for (int i = 0; i < px.Length; i++) px[i] = Bg;
+
+            float sx = W / plan.Spec.Width;
+            float sy = H / plan.Spec.Height;
+
+            Color32 baseFloor = Shade(Floor, 0.6f);
+            FillEnvelope(px, W, H, plan, sx, sy, baseFloor);
+
+            // 区域轮廓：只要一条细线，能看出过渡带跨在哪条缝上。
+            for (int i = 0; i < plan.ZoneRegions.Count; i++)
+            {
+                Zone z = plan.ZoneRegions[i];
+                if (z.Pieces == null) continue;
+                Color32 accent = TintAccent(z.Theme);
+                for (int k = 0; k < z.Pieces.Count; k++)
+                {
+                    Vector2[] piece = z.Pieces[k];
+                    for (int e = 0; e < piece.Length; e++)
+                    {
+                        Vector2 a = piece[e];
+                        Vector2 b = piece[(e + 1) % piece.Length];
+                        if (EdgeOnInterior(z.Pieces, k, a, b)) continue;
+                        Line2(px, W, H, a, b, sx, sy, accent);
+                    }
+                }
+            }
+
+            for (int i = 0; i < plan.Transitions.Count; i++)
+            {
+                ZoneTransition t = plan.Transitions[i];
+                if (t.Poly == null || t.Poly.Length < 3) continue;
+                FillSpace(px, W, H, PolyGeom.BoundsOf(t.Poly), t.Poly, sx, sy, 0f, 0f, TransitionFill);
+            }
+
+            DrawEnvelopeOutline(px, W, H, plan, sx, sy, Wall);
+
+            Texture2D tex = new Texture2D(W, H, TextureFormat.RGBA32, false);
+            tex.name = "SurveyTransitions";
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+
+        /// <summary>按轮廓半透明铺色：与 FillSpace 同口径的像素中心判定，逐像素 alpha 混合。</summary>
+        static void FillSpaceBlend(Color32[] px, int W, int H, RectF rect, Vector2[] outline,
+                                   float sx, float sy, Color32 c, float alpha)
+        {
+            if (outline == null || outline.Length < 3) return;
+            RectF box = PolyGeom.BoundsOf(outline);
+            int x0 = Mathf.Clamp(Mathf.RoundToInt(box.X * sx), 0, W - 1);
+            int x1 = Mathf.Clamp(Mathf.RoundToInt(box.XMax * sx), 0, W - 1);
+            int y0 = Mathf.Clamp(Mathf.RoundToInt(box.Y * sy), 0, H - 1);
+            int y1 = Mathf.Clamp(Mathf.RoundToInt(box.YMax * sy), 0, H - 1);
+            for (int y = y0; y <= y1; y++)
+            {
+                float wy = (y + 0.5f) / sy;
+                int row = y * W;
+                for (int x = x0; x <= x1; x++)
+                {
+                    float wx = (x + 0.5f) / sx;
+                    if (!PointInPoly(outline, wx, wy)) continue;
+                    px[row + x] = BlendOver(px[row + x], c, alpha);
+                }
+            }
         }
 
         /// <summary>主题强调色向白色提亮 30%，让深色主题在压暗底板上也能分辨。</summary>

@@ -101,6 +101,16 @@ namespace EscapeFromWork.LevelGen
         /// <summary>所有凸块面积和（真正面积，不是 Rect 包围盒）。</summary>
         public float Area;
         public ZoneState State;
+
+        // ---- WP3d：朝向统一 ----
+
+        /// <summary>
+        /// 本区是否用 tilt 语法。WP3d 起 tilt 不再整体转区，而是降级成"区内局部斜带"：
+        /// Yaw 仍贴着楼层基准朝向，斜带只记在 <see cref="LocalTiltYaw"/> 里，由 WP4 铺地时消费。
+        /// </summary>
+        public bool LocalTilt;
+        /// <summary>局部斜带朝向（弧度，带符号，tilt+14 → +14°、tilt-9 → −9°）；非 tilt 语法为 0。</summary>
+        public float LocalTiltYaw;
     }
 
     /// <summary>区域邻接：A/B 是 ZoneRegions 下标；Start/End 是两块共享边的两端。</summary>
@@ -121,6 +131,25 @@ namespace EscapeFromWork.LevelGen
         public RectF Rect;
         public int RingCorridorIndex;
         public float Yaw;
+    }
+
+    /// <summary>
+    /// 区域过渡带（WP3d）：跨区域缝两侧各占一半的矩形空间（门厅/服务舱）。
+    /// 区域让边时把这块地从两侧区域里减掉，"进入另一区"因此有一段中性空间，
+    /// 而不是硬切在一条走廊壁上。
+    /// </summary>
+    public class ZoneTransition
+    {
+        /// <summary>本层内唯一序号（0 起，按生成顺序）。</summary>
+        public int Id;
+        /// <summary>所属邻接在 plan.Adjacencies 里的下标。</summary>
+        public int AdjacencyIndex;
+        /// <summary>过渡带矩形轮廓（CCW）：沿缝 12–24m × 垂直缝 8–14m。</summary>
+        public Vector2[] Poly;
+        /// <summary>0=门厅 1=服务舱。</summary>
+        public int Kind;
+        /// <summary>中心在缝上的位置：0 = 邻接 Start，1 = End（供 WP4c 开门定位）。</summary>
+        public float AlongSeam;
     }
 
     public struct Door
@@ -362,6 +391,8 @@ namespace EscapeFromWork.LevelGen
         /// <summary>区域边界走廊：几何只进这里，不进 plan.Corridors，所以既有平面逐像素不变。</summary>
         public List<Corridor> ZoneBoundaries = new List<Corridor>();
         public List<Landmark> Landmarks = new List<Landmark>();
+        /// <summary>区域过渡带（WP3d，每层 ≥3 个）。</summary>
+        public List<ZoneTransition> Transitions = new List<ZoneTransition>();
         public List<Room> Rooms = new List<Room>();
         /// <summary>本层实际启用的撤离点（4–6 个，由 Extractions 从候选里挑出）。</summary>
         public List<ExtractionPoint> Extractions = new List<ExtractionPoint>();

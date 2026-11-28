@@ -223,28 +223,36 @@ namespace EscapeFromWork.Tests
                 Tag(seed) + "dominant theme covers only " + (dominantArea / total));
         }
 
+        /// <summary>
+        /// WP3d 朝向统一：全部区域的 Yaw 都贴着该层基准朝向（≤6°），至少两块有 ≥2° 的差异
+        /// （否则等于整层一个角度、没有语法区分），且每层最多一块允许偏出 3°。
+        /// </summary>
         [Test]
-        public void Zones_AtLeastTwoAreTilted([Values(1, 7, 42)] int seed)
+        public void Zones_OrientationsFollowFloorBase([Values(1, 7, 42)] int seed)
         {
             FloorPlan plan = SplitOnly(seed);
             Assert.Greater(plan.ZoneRegions.Count, 1, Tag(seed) + "not enough zones");
-            int tilted = 0;
+            RaidThemePlan themes = RaidThemePlan.Draw(seed);
+            Assert.IsNotNull(themes.FloorBaseYaw, Tag(seed) + "no floor base yaw");
+            float baseYaw = themes.FloorBaseYaw[Mathf.Clamp(plan.Spec.FloorIndex, 0, themes.FloorBaseYaw.Length - 1)];
+
+            int distinct = 0;
+            int over3 = 0;
             for (int i = 0; i < plan.ZoneRegions.Count; i++)
             {
-                float deg = DiagonalDegrees(plan.ZoneRegions[i].Yaw);
-                if (Mathf.Abs(deg) > 5f) tilted++;
+                Zone z = plan.ZoneRegions[i];
+                float delta = Mathf.Abs(Mathf.DeltaAngle(baseYaw * Mathf.Rad2Deg, z.Yaw * Mathf.Rad2Deg));
+                Assert.LessOrEqual(delta, 6.01f,
+                    Tag(seed) + "zone " + i + " deviates " + delta.ToString("F2") + "° from the floor base");
+                if (delta >= 2f) distinct++;
+                if (delta > 3.01f) over3++;
+                // tilt 语法降级成"区内局部斜带"：Yaw 本身不再整体转区，斜带只记数据。
+                Assert.AreEqual(z.Grammar != null && z.Grammar.StartsWith("tilt"), z.LocalTilt,
+                    Tag(seed) + "zone " + i + " LocalTilt flag does not match grammar");
+                if (!z.LocalTilt) Assert.AreEqual(0f, z.LocalTiltYaw, Tag(seed) + "zone " + i + " stray LocalTiltYaw");
             }
-            Assert.GreaterOrEqual(tilted, 2, Tag(seed) + "only " + tilted + " zones are tilted");
-        }
-
-        /// <summary>把朝向折到 (−45°, 45°]，衡量它相对主轴的偏角。</summary>
-        static float DiagonalDegrees(float yaw)
-        {
-            float deg = yaw * Mathf.Rad2Deg;
-            deg = deg % 90f;
-            if (deg <= -45f) deg += 90f;
-            if (deg > 45f) deg -= 90f;
-            return deg;
+            Assert.GreaterOrEqual(distinct, 2, Tag(seed) + "only " + distinct + " zones differ from the floor base");
+            Assert.LessOrEqual(over3, 1, Tag(seed) + over3 + " zones deviate more than 3° from the floor base");
         }
 
         [Test]
@@ -271,7 +279,7 @@ namespace EscapeFromWork.Tests
         }
 
         /// <summary>
-        /// 回归门：区域面积 + 边界走廊 footprint 面积 − 两者重叠 ≥ 楼板面积 × 0.995。
+        /// 回归门：区域面积 + 边界走廊 + 过渡带面积 − 三者重叠 ≥ 楼板面积 × 0.995。
         /// 让边如果退回"半平面整缝切"，走廊之外被切掉的那条带会让覆盖率掉到 0.96 左右。
         /// </summary>
         [Test]
@@ -289,21 +297,33 @@ namespace EscapeFromWork.Tests
             for (int i = 0; i < plan.ZoneBoundaries.Count; i++)
                 corridors += PolyGeom.Area(plan.ZoneBoundaries[i].Outline);
 
+            float transitions = 0f;
+            for (int i = 0; i < plan.Transitions.Count; i++) transitions += PolyGeom.Area(plan.Transitions[i].Poly);
+
             float overlap = 0f;
             for (int i = 0; i < plan.ZoneRegions.Count; i++)
             {
                 List<Vector2[]> pieces = plan.ZoneRegions[i].Pieces;
                 if (pieces == null) continue;
                 for (int p = 0; p < pieces.Count; p++)
+                {
                     for (int c = 0; c < plan.ZoneBoundaries.Count; c++)
                         overlap += PolyGeom.Area(PolyGeom.IntersectConvex(pieces[p], plan.ZoneBoundaries[c].Outline));
+                    for (int t = 0; t < plan.Transitions.Count; t++)
+                        overlap += PolyGeom.Area(PolyGeom.IntersectConvex(pieces[p], plan.Transitions[t].Poly));
+                }
             }
+            // 过渡带与边界走廊重叠的部分归过渡带，两边都算进面积，这里减一次。
+            for (int t = 0; t < plan.Transitions.Count; t++)
+                for (int c = 0; c < plan.ZoneBoundaries.Count; c++)
+                    overlap += PolyGeom.Area(PolyGeom.IntersectConvex(plan.Transitions[t].Poly, plan.ZoneBoundaries[c].Outline));
 
-            float covered = zones + corridors - overlap;
+            float covered = zones + corridors + transitions - overlap;
             float ratio = covered / plan.Envelope.Area;
             Assert.GreaterOrEqual(ratio, 0.995f,
-                Tag(seed) + "zones+corridors cover only " + ratio.ToString("0.0000") +
-                " of the envelope (zones " + zones + ", corridors " + corridors + ", overlap " + overlap + ")");
+                Tag(seed) + "zones+corridors+transitions cover only " + ratio.ToString("0.0000") +
+                " of the envelope (zones " + zones + ", corridors " + corridors +
+                ", transitions " + transitions + ", overlap " + overlap + ")");
         }
 
         static void AssertSame(FloorPlan a, FloorPlan b, string tag)
@@ -322,6 +342,8 @@ namespace EscapeFromWork.Tests
                 Assert.AreEqual(x.LandmarkKind, y.LandmarkKind, tag + "zone " + i + " landmark kind");
                 Assert.AreEqual(x.Area, y.Area, 1e-3f, tag + "zone " + i + " area");
                 Assert.AreEqual(x.Yaw, y.Yaw, 1e-4f, tag + "zone " + i + " yaw");
+                Assert.AreEqual(x.LocalTilt, y.LocalTilt, tag + "zone " + i + " local tilt");
+                Assert.AreEqual(x.LocalTiltYaw, y.LocalTiltYaw, 1e-4f, tag + "zone " + i + " local tilt yaw");
                 Assert.AreEqual(x.Rect.X, y.Rect.X, 1e-4f, tag + "zone " + i + " rect");
                 Assert.AreEqual(x.Rect.Y, y.Rect.Y, 1e-4f, tag + "zone " + i + " rect");
                 Assert.AreEqual(x.Rect.W, y.Rect.W, 1e-4f, tag + "zone " + i + " rect");

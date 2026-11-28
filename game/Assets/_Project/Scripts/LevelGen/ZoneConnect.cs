@@ -32,6 +32,25 @@ namespace EscapeFromWork.LevelGen
         /// <summary>上一次 Carve 里因为 footprint 校验不过而丢弃的邻接条数（诊断/报告用）。</summary>
         public static int LastDroppedAdjacencies;
 
+        // ---- WP3d 过渡带 ----
+
+        /// <summary>过渡带沿缝长度范围（m）。</summary>
+        public const float TransitionMinLength = 12f;
+        public const float TransitionMaxLength = 24f;
+        /// <summary>过渡带垂直缝的深度范围（m），两侧各一半。</summary>
+        public const float TransitionMinDepth = 8f;
+        public const float TransitionMaxDepth = 14f;
+        /// <summary>每层至少几个过渡带。</summary>
+        public const int MinTransitions = 3;
+        /// <summary>缝长达到这个值就必须有过渡带；更短的缝 50% 概率。</summary>
+        public const float TransitionLongSeam = 20f;
+        /// <summary>过渡带与核心筒/楼梯的净距：footprint 外扩这么多再判相交。</summary>
+        const float TransitionClearance = 1f;
+        /// <summary>过渡带之间、过渡带与块相交面积小于这个值算不重叠。</summary>
+        const float TransitionOverlapThreshold = 0.5f;
+        /// <summary>每条缝最多试几个位置/尺寸。</summary>
+        const int TransitionAttempts = 12;
+
         public static void Carve(FloorPlan plan, System.Random rng)
         {
             if (plan == null) return;
@@ -41,6 +60,7 @@ namespace EscapeFromWork.LevelGen
             // 幂等：重复调用不叠加上一轮的边界。
             plan.Adjacencies.Clear();
             plan.ZoneBoundaries.Clear();
+            plan.Transitions.Clear();
             LastDroppedAdjacencies = 0;
 
             int n = plan.ZoneRegions.Count;
@@ -70,6 +90,10 @@ namespace EscapeFromWork.LevelGen
                 plan.Adjacencies[i] = a;
             }
 
+            // WP3d：区域过渡带（跨缝，每层 ≥3 个）。过渡带与边界走廊重叠的部分归过渡带，
+            // 让边时两块一起从区域里减掉。
+            BuildTransitions(plan, rng);
+
             // 让边之前先留一份，极端情况下某块被切空就恢复它，保证区域仍有几何。
             List<List<Vector2[]>> backup = new List<List<Vector2[]>>(n);
             for (int i = 0; i < n; i++) backup.Add(new List<Vector2[]>(plan.ZoneRegions[i].Pieces));
@@ -85,6 +109,16 @@ namespace EscapeFromWork.LevelGen
                 if (footprint == null || footprint.Length < 3)
                     footprint = PolyGeom.OrientedRectPoly(c.Rect.Center, c.Dir.normalized, c.Length, c.Width);
 
+                CarveZone(plan, a.A, footprint);
+                CarveZone(plan, a.B, footprint);
+            }
+
+            // 过渡带占地也从两侧区域减掉（凸块减凸多边形矩形，同走廊的算法）。
+            for (int i = 0; i < plan.Transitions.Count; i++)
+            {
+                ZoneTransition t = plan.Transitions[i];
+                ZoneAdjacency a = plan.Adjacencies[t.AdjacencyIndex];
+                Vector2[] footprint = FootprintCcw(t.Poly);
                 CarveZone(plan, a.A, footprint);
                 CarveZone(plan, a.B, footprint);
             }
@@ -510,11 +544,126 @@ namespace EscapeFromWork.LevelGen
             return false;
         }
 
-        static bool CrossesRect(RectF rect, Vector2[] outline)
+        static bool CrossesRect(RectF rect, Vector2[] outline, float inflate = 0f)
         {
             if (rect.Area <= 0f) return false;
-            Vector2[] poly = PolyGeom.RectPoly(rect);
+            RectF grown = inflate > 0f ? rect.Inflate(inflate) : rect;
+            Vector2[] poly = PolyGeom.RectPoly(grown);
             return PolyGeom.Area(PolyGeom.IntersectConvex(outline, poly)) > BlockClearThreshold;
+        }
+
+        // ---------------------------------------------------------------- 过渡带（WP3d）
+
+        /// <summary>
+        /// 在邻接缝上铺过渡带：长缝（≥20m）必定有，短缝 50% 概率；整体不足 3 个时
+        /// 按缝长从长到短补（允许同一条缝上错开位置再放一个）。
+        /// 全流程用调用方传入的 rng，同 seed 结果一致。
+        /// </summary>
+        static void BuildTransitions(FloorPlan plan, System.Random rng)
+        {
+            int n = plan.Adjacencies.Count;
+            if (n == 0) return;
+
+            for (int i = 0; i < n; i++)
+            {
+                ZoneAdjacency a = plan.Adjacencies[i];
+                float seam = Vector2.Distance(a.Start, a.End);
+                if (seam < MinAdjacencyLength) continue;
+                bool want = seam >= TransitionLongSeam || rng.Next(2) == 0;
+                if (!want) continue;
+                TryAddTransition(plan, i, rng);
+            }
+
+            if (plan.Transitions.Count < MinTransitions)
+            {
+                List<int> order = new List<int>();
+                for (int i = 0; i < n; i++) order.Add(i);
+                order.Sort(delegate (int x, int y)
+                {
+                    float lx = Vector2.Distance(plan.Adjacencies[x].Start, plan.Adjacencies[x].End);
+                    float ly = Vector2.Distance(plan.Adjacencies[y].Start, plan.Adjacencies[y].End);
+                    return ly.CompareTo(lx);
+                });
+
+                int guard = 0;
+                while (plan.Transitions.Count < MinTransitions && guard++ < order.Count * 4)
+                {
+                    bool added = false;
+                    for (int k = 0; k < order.Count && plan.Transitions.Count < MinTransitions; k++)
+                        if (TryAddTransition(plan, order[k], rng)) added = true;
+                    if (!added) break;
+                }
+            }
+        }
+
+        static bool TryAddTransition(FloorPlan plan, int adjacencyIndex, System.Random rng)
+        {
+            ZoneAdjacency a = plan.Adjacencies[adjacencyIndex];
+            Vector2 delta = a.End - a.Start;
+            float seam = delta.magnitude;
+            if (seam < 1e-3f) return false;
+            Vector2 dir = delta / seam;
+
+            for (int attempt = 0; attempt < TransitionAttempts; attempt++)
+            {
+                float length = Mathf.Lerp(TransitionMinLength, TransitionMaxLength, (float)rng.NextDouble());
+                float depth = Mathf.Lerp(TransitionMinDepth, TransitionMaxDepth, (float)rng.NextDouble());
+                // 缝比"最小长度"还短时，别为了凑 12m 硬盖出缝外太远。
+                if (length > seam + 6f) length = Mathf.Max(TransitionMinLength, seam);
+
+                float t = 0.30f + (float)rng.NextDouble() * 0.40f;
+                Vector2 center = Vector2.Lerp(a.Start, a.End, t);
+                Vector2[] poly = PolyGeom.OrientedRectPoly(center, dir, length, depth);
+                if (!TransitionFits(plan, adjacencyIndex, poly)) continue;
+
+                ZoneTransition tr = new ZoneTransition();
+                tr.Id = plan.Transitions.Count;
+                tr.AdjacencyIndex = adjacencyIndex;
+                tr.Poly = poly;
+                tr.Kind = rng.Next(2);
+                tr.AlongSeam = t;
+                plan.Transitions.Add(tr);
+                return true;
+            }
+            return false;
+        }
+
+        static bool TransitionFits(FloorPlan plan, int adjacencyIndex, Vector2[] poly)
+        {
+            if (poly == null || poly.Length < 3) return false;
+            for (int i = 0; i < poly.Length; i++)
+                if (!InsideFloor(plan, poly[i])) return false;
+
+            // 核心筒/楼梯：footprint 外扩 1m 后仍然不许压。
+            if (CrossesRect(plan.Core, poly, TransitionClearance)) return false;
+            if (plan.Stairs != null)
+            {
+                for (int i = 0; i < plan.Stairs.Count; i++)
+                    if (CrossesRect(plan.Stairs[i], poly, TransitionClearance)) return false;
+            }
+
+            // 过渡带必须真的跨在 A/B 之间的缝上，不许盖到第三块区域里。
+            if (adjacencyIndex >= 0 && adjacencyIndex < plan.Adjacencies.Count)
+            {
+                ZoneAdjacency adj = plan.Adjacencies[adjacencyIndex];
+                for (int i = 0; i < plan.ZoneRegions.Count; i++)
+                {
+                    if (i == adj.A || i == adj.B) continue;
+                    float foreign = 0f;
+                    List<Vector2[]> pieces = plan.ZoneRegions[i].Pieces;
+                    if (pieces == null) continue;
+                    for (int p = 0; p < pieces.Count; p++)
+                        foreign += PolyGeom.Area(PolyGeom.IntersectConvex(pieces[p], poly));
+                    if (foreign > MaxForeignOverlap) return false;
+                }
+            }
+
+            for (int i = 0; i < plan.Transitions.Count; i++)
+            {
+                float overlap = PolyGeom.Area(PolyGeom.IntersectConvex(plan.Transitions[i].Poly, poly));
+                if (overlap > TransitionOverlapThreshold) return false;
+            }
+            return true;
         }
 
         // ---------------------------------------------------------------- 让边

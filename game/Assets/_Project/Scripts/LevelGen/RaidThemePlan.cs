@@ -22,6 +22,11 @@ namespace EscapeFromWork.LevelGen
         public List<FloorTheme>[] Palette = new List<FloorTheme>[FloorCount];
         /// <summary>每层地标设施；没有地标的是哨兵 <see cref="FacilityKind.None"/>。</summary>
         public FacilityKind[] FloorLandmark = new FacilityKind[FloorCount];
+        /// <summary>
+        /// WP3d：每层区域的基准朝向（弧度，∈ [−4°, +4°]）。区域 Yaw = 基准 + 语法抖动（夹到 ±6°），
+        /// 所以整层朝向不会各转各的；用独立 rng 抽，不动上面主题/地标的抽取顺序。
+        /// </summary>
+        public readonly float[] FloorBaseYaw = new float[FloorCount];
 
         public RaidThemePlan()
         {
@@ -76,7 +81,21 @@ namespace EscapeFromWork.LevelGen
 
             // ④ 恰好 2 层有地标，只从 F1..F3 里挑（F4 是撤离终点层，不放地标）。
             DrawLandmarks(plan, rng);
+            DrawBaseYaw(plan, seed);
             return plan;
+        }
+
+        /// <summary>
+        /// WP3d：每层基准朝向 ∈ [−4°, +4°]。用独立 rng（不消耗主题 rng），
+        /// 所以 Dominant/Palette/Landmark 的既有分布断言不会漂。
+        /// </summary>
+        static void DrawBaseYaw(RaidThemePlan plan, int seed)
+        {
+            System.Random yawRng = new System.Random(unchecked(seed * 6173 + 29));
+            float maxDeg = 4f;
+            float deg2rad = (float)(System.Math.PI / 180.0);
+            for (int f = 0; f < FloorCount; f++)
+                plan.FloorBaseYaw[f] = ((float)yawRng.NextDouble() * 2f - 1f) * maxDeg * deg2rad;
         }
 
         static void DrawLandmarks(RaidThemePlan plan, System.Random rng)

@@ -64,6 +64,7 @@ namespace EscapeFromWork.LevelGen
             plan.Adjacencies.Clear();
             plan.ZoneBoundaries.Clear();
             plan.Landmarks.Clear();
+            plan.Transitions.Clear();
 
             List<Region> regions = BuildInitial(plan);
             if (regions.Count == 0) return plan.ZoneRegions;
@@ -666,18 +667,21 @@ namespace EscapeFromWork.LevelGen
                 int i = tiltOrder[k];
                 int ti = ThemeCatalog.IndexOf(themeOf[i]);
                 string[] ids = ThemeCatalog.Get(themeOf[i]).Grammars;
-                List<string> freeTilt = new List<string>();
                 List<string> allTilt = new List<string>();
                 for (int g = 0; g < ids.Length; g++)
-                {
-                    if (!ids[g].StartsWith("tilt")) continue;
-                    allTilt.Add(ids[g]);
-                    if (!usedByTheme[ti].Contains(ids[g])) freeTilt.Add(ids[g]);
-                }
+                    if (ids[g].StartsWith("tilt")) allTilt.Add(ids[g]);
                 if (allTilt.Count == 0) continue;
-                string pick = freeTilt.Count > 0
-                    ? freeTilt[rng.Next(freeTilt.Count)]
-                    : allTilt[rng.Next(allTilt.Count)];
+                // WP3d：同一层同主题必须用不同语法（否则同语法=同 Yaw，相邻两块分不出界）。
+                // 该主题的 tilt 已被占用时不重复用，换下一个区（通常是另一个主题）来承担第二块倾斜。
+                List<string> freeTilt = new List<string>();
+                for (int g = 0; g < allTilt.Count; g++)
+                {
+                    if (usedByTheme[ti].Contains(allTilt[g])) continue;
+                    if (GrammarClashes(n, i, allTilt[g], themeOf, grammarOf, adjacent)) continue;
+                    freeTilt.Add(allTilt[g]);
+                }
+                if (freeTilt.Count == 0) continue;
+                string pick = freeTilt[rng.Next(freeTilt.Count)];
                 grammarOf[i] = pick;
                 usedByTheme[ti].Add(pick);
                 tiltCount++;
@@ -689,14 +693,49 @@ namespace EscapeFromWork.LevelGen
                 int ti = ThemeCatalog.IndexOf(themeOf[i]);
                 string[] ids = ThemeCatalog.Get(themeOf[i]).Grammars;
                 if (ids == null || ids.Length == 0) { grammarOf[i] = "grid"; continue; }
+
                 List<string> free = new List<string>();
                 for (int g = 0; g < ids.Length; g++)
-                    if (!usedByTheme[ti].Contains(ids[g])) free.Add(ids[g]);
+                {
+                    if (usedByTheme[ti].Contains(ids[g])) continue;
+                    if (GrammarClashes(n, i, ids[g], themeOf, grammarOf, adjacent)) continue;
+                    free.Add(ids[g]);
+                }
+                if (free.Count == 0)
+                {
+                    // 语法池比该主题的块数少：优先选"不与相邻同主题块重复"的，可以在非相邻块间复用。
+                    for (int g = 0; g < ids.Length; g++)
+                        if (!GrammarClashes(n, i, ids[g], themeOf, grammarOf, adjacent)) free.Add(ids[g]);
+                }
                 string pick = free.Count > 0
                     ? free[rng.Next(free.Count)]
                     : ids[rng.Next(ids.Length)];
                 grammarOf[i] = pick;
                 usedByTheme[ti].Add(pick);
+            }
+
+            // WP3d 朝向统一：整层只有一个基准朝向，每区只做 ±6° 内的微调。
+            // tilt 语法不再整体旋转区域，而是降级成"区内局部斜带"（LocalTilt/LocalTiltYaw）。
+            float baseYaw = FloorBaseYawOf(themes, spec.FloorIndex);
+            float[] yawOffset = new float[n];
+            int widest = -1;
+            float widestAbs = -1f;
+            for (int i = 0; i < n; i++)
+            {
+                float deg = GrammarLibrary.Get(grammarOf[i]).YawJitter * Mathf.Rad2Deg;
+                yawOffset[i] = Mathf.Clamp(deg, -6f, 6f);
+                if (Mathf.Abs(yawOffset[i]) > widestAbs)
+                {
+                    widestAbs = Mathf.Abs(yawOffset[i]);
+                    widest = i;
+                }
+            }
+            // 每层最多一块允许偏离基准 > 3°（保留偏离最大的那块），其余压到 ±3°：
+            // 楼层整体仍是一个朝向，只有一块能明显斜一点。
+            for (int i = 0; i < n; i++)
+            {
+                if (i == widest) continue;
+                yawOffset[i] = Mathf.Clamp(yawOffset[i], -3f, 3f);
             }
 
             // 组装 Zone。
@@ -714,7 +753,9 @@ namespace EscapeFromWork.LevelGen
                 z.Area = r.Area;
                 z.State = ZoneState.Normal;
                 z.Grammar = grammarOf[i];
-                z.Yaw = YawOf(z.Pieces, grammarOf[i], rng);
+                z.Yaw = NormalizeYaw(baseYaw + yawOffset[i] * Mathf.Deg2Rad);
+                z.LocalTilt = grammarOf[i].StartsWith("tilt");
+                z.LocalTiltYaw = z.LocalTilt ? GrammarLibrary.Get(grammarOf[i]).YawJitter : 0f;
                 zones.Add(z);
             }
 
@@ -805,16 +846,22 @@ namespace EscapeFromWork.LevelGen
             }
         }
 
-        static float YawOf(List<Vector2[]> pieces, string grammarId, System.Random rng)
+        /// <summary>同主题 + 相邻 + 同语法 = 同 Yaw：WP3d 之后这三条同时成立会让两块分不出界。</summary>
+        static bool GrammarClashes(int n, int zone, string candidate, FloorTheme[] themeOf, string[] grammarOf, bool[,] adjacent)
         {
-            Vector2 dir = pieces.Count > 0 ? PolyGeom.PrincipalDirection(pieces[0]) : Vector2.right;
-            if (dir.sqrMagnitude < 1e-6f) dir = Vector2.right;
-            float baseYaw = NormalizeYaw(Mathf.Atan2(dir.y, dir.x));
+            for (int j = 0; j < n; j++)
+            {
+                if (j == zone || !adjacent[zone, j]) continue;
+                if (themeOf[j] != themeOf[zone]) continue;
+                if (grammarOf[j] == candidate) return true;
+            }
+            return false;
+        }
 
-            FloorGrammar grammar = GrammarLibrary.Get(grammarId);
-            float jitter = grammar.YawJitter;
-            if (grammarId.StartsWith("tilt")) return NormalizeYaw(baseYaw + jitter);
-            return NormalizeYaw(baseYaw + ((float)rng.NextDouble() * 2f - 1f) * jitter);
+        static float FloorBaseYawOf(RaidThemePlan themes, int floorIndex)
+        {
+            if (themes == null || themes.FloorBaseYaw == null || themes.FloorBaseYaw.Length == 0) return 0f;
+            return themes.FloorBaseYaw[Mathf.Clamp(floorIndex, 0, themes.FloorBaseYaw.Length - 1)];
         }
 
         static RectF BoundsOf(Region r)

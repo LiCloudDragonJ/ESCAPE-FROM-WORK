@@ -227,6 +227,14 @@ namespace EscapeFromWork.Tests
                 Assert.AreEqual(a.Landmarks[i].ZoneIndex, b.Landmarks[i].ZoneIndex, tag + "landmark " + i);
                 Assert.AreEqual(a.Landmarks[i].Kind, b.Landmarks[i].Kind, tag + "landmark " + i);
             }
+
+            Assert.AreEqual(a.Transitions.Count, b.Transitions.Count, tag + "transition count");
+            for (int i = 0; i < a.Transitions.Count; i++)
+            {
+                Assert.AreEqual(a.Transitions[i].AdjacencyIndex, b.Transitions[i].AdjacencyIndex, tag + "transition " + i + " adjacency");
+                Assert.AreEqual(a.Transitions[i].Kind, b.Transitions[i].Kind, tag + "transition " + i + " kind");
+                Assert.AreEqual(a.Transitions[i].AlongSeam, b.Transitions[i].AlongSeam, 1e-5f, tag + "transition " + i + " along seam");
+            }
         }
     }
 }
