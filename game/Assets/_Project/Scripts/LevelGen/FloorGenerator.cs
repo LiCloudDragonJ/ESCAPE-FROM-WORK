@@ -74,6 +74,8 @@ namespace EscapeFromWork.LevelGen
             // 切角三角区在斜墙里面，桌子/隔断不能长在那里（走廊不会命中，房间角会）。
             best.Props.RemoveAll(p => RoomShape.BlockedInFloor(best, p.Rect.Center));
             SignageGenerator.Populate(best);
+            // WP2a：只回填走廊/房间/门的几何框（Outline/Dir/Length/Width/Yaw/Normal），零行为变化
+            best.NormalizeSpaceFrames();
 
             return best;
         }
@@ -607,7 +609,7 @@ namespace EscapeFromWork.LevelGen
 
         static void AddRoom(FloorPlan plan, RectF cell, Vector2[] outline)
         {
-            Room room;
+            Room room = default; // Room 新增 Yaw 字段：逐字段赋值前必须显式初始化
             room.Rect = cell;
             room.ZoneIndex = ZoneIndexAt(plan, cell.Center);
             room.Type = RoomType.Normal;
@@ -682,7 +684,7 @@ namespace EscapeFromWork.LevelGen
 
                         if (second >= 0)
                         {
-                            Door extra;
+                            Door extra = default; // Room/Door 新增字段后必须显式初始化
                             extra.Center = c2;
                             extra.Side = s2;
                             extra.Width = Mathf.Clamp(len2 * 0.45f, 0.9f, 1.8f);
@@ -732,7 +734,7 @@ namespace EscapeFromWork.LevelGen
                     room.DoorToCorridor = false;
                     plan.Rooms[i] = room;
 
-                    Door d;
+                    Door d = default; // Door 新增 Normal 字段：逐字段赋值前必须显式初始化
                     d.Center = bestCenter;
                     d.Side = bestSide;
                     d.Width = room.Door.Width;
@@ -755,7 +757,7 @@ namespace EscapeFromWork.LevelGen
                     float len;
                     if (!FindDoorBetween(plan.Rooms[i].Rect, plan.Rooms[j].Rect, out center, out side, out len)) continue;
                     if (len < 2.0f) continue;
-                    Door d;
+                    Door d = default; // Door 新增 Normal 字段：逐字段赋值前必须显式初始化
                     d.Center = center;
                     d.Side = side;
                     d.Width = Mathf.Clamp(len * 0.4f, 1.0f, 1.8f);
@@ -806,7 +808,7 @@ namespace EscapeFromWork.LevelGen
 
                 if (bestRoom >= 0)
                 {
-                    Door d;
+                    Door d = default; // Door 新增 Normal 字段：逐字段赋值前必须显式初始化
                     d.Center = roomCenter;
                     d.Side = roomSide;
                     d.Width = Mathf.Clamp(roomLen * 0.45f, 0.9f, 1.6f);
@@ -838,7 +840,7 @@ namespace EscapeFromWork.LevelGen
                 }
 
                 if (bestCorridor < 0) continue;
-                Door extra;
+                Door extra = default; // Room/Door 新增字段后必须显式初始化
                 extra.Center = corrCenter;
                 extra.Side = corrSide;
                 extra.Width = Mathf.Clamp(corrLen * 0.45f, 0.9f, 1.6f);
@@ -914,7 +916,7 @@ namespace EscapeFromWork.LevelGen
                     if (bestCorr >= 0)
                     {
                         Room rr = plan.Rooms[i];
-                        Door nd;
+                        Door nd = default;
                         nd.Center = cc;
                         nd.Side = cs;
                         nd.Width = Mathf.Clamp(cl * 0.45f, 0.9f, 1.8f);
@@ -969,7 +971,7 @@ namespace EscapeFromWork.LevelGen
                             room.CorridorIndex = -1;
                             plan.Rooms[i] = room;
                         }
-                        Door d;
+                        Door d = default; // Door 新增 Normal 字段：逐字段赋值前必须显式初始化
                         d.Center = center;
                         d.Side = side;
                         d.Width = room.Door.Width;
@@ -1060,7 +1062,7 @@ namespace EscapeFromWork.LevelGen
                     if (bestKind < 0) continue;
 
                     Room room = plan.Rooms[i];
-                    Door nd;
+                    Door nd = default;
                     nd.Center = bc;
                     nd.Side = bs;
                     nd.Width = Mathf.Clamp(bl * 0.45f, 0.9f, 1.8f);

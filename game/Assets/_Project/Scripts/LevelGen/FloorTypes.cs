@@ -12,6 +12,9 @@ namespace EscapeFromWork.LevelGen
 
     public enum DoorSide { South, North, West, East }
 
+    /// <summary>走廊的几何角色：后续「区域先行」重构按角色决定走向与开口位置。</summary>
+    public enum CorridorRole { ZoneMain, ZoneSub, Boundary, LandmarkRing }
+
     public struct RectF
     {
         public float X, Y, W, H;
@@ -52,6 +55,22 @@ namespace EscapeFromWork.LevelGen
         /// 走廊直段、服务廊开口这类指标不该把大厅算进去，否则两段走廊隔着大厅会被并成一条超长“直廊”。
         /// </summary>
         public bool Hall;
+
+        /// <summary>
+        /// 走廊真实轮廓（CCW 多边形）。目前就是 Rect 的四角，留给「非轴对齐」重构用；
+        /// null = 尚未归一化（统一由 FloorPlan.NormalizeSpaceFrames 回填）。
+        /// </summary>
+        public Vector2[] Outline;
+        /// <summary>长轴朝向的 yaw（弧度，绕 +Y 轴）。轴对齐阶段恒为 0。</summary>
+        public float Yaw;
+        /// <summary>长轴单位向量：竖直走廊 (0,1)，水平走廊 (1,0)。</summary>
+        public Vector2 Dir;
+        /// <summary>沿 Dir 的长度（= max(W,H)），不是包围盒对角线。</summary>
+        public float Length;
+        /// <summary>短边宽（= min(W,H)）。</summary>
+        public float Width;
+        /// <summary>几何角色；轴对齐阶段只看 Main。</summary>
+        public CorridorRole Role;
     }
 
     public struct Zone
@@ -72,6 +91,11 @@ namespace EscapeFromWork.LevelGen
         public int Corridor;
         /// <summary>门通向的房间下标（套间门/环路门）；-1 表示不是房间对房间。</summary>
         public int OtherRoom;
+        /// <summary>
+        /// 门洞外法线（单位向量，指向前方通行空间）。由 Side 推出，南北 (0,∓1)、西东 (∓1,0)；
+        /// 未归一化时为 (0,0)。轴对齐阶段只做回填，不影响任何墙体/开口几何。
+        /// </summary>
+        public Vector2 Normal;
     }
 
     /// <summary>房间用途。只用来决定摆放/标识/灯光；&lt;56㎡ 的小间才允许是后四种服务间。</summary>
@@ -106,6 +130,8 @@ namespace EscapeFromWork.LevelGen
         /// Rect 只是包围盒，墙、地、导航栅格、小地图都必须以 Outline 为准。null 表示就是 Rect。
         /// </summary>
         public Vector2[] Outline;
+        /// <summary>房间朝向的 yaw（弧度，绕 +Y 轴）。轴对齐阶段恒为 0，由 NormalizeSpaceFrames 回填。</summary>
+        public float Yaw;
     }
 
     /// <summary>房间一个被 45° 斜墙切掉的角。Corner：0=西南 1=东南 2=东北 3=西北。</summary>
@@ -302,6 +328,81 @@ namespace EscapeFromWork.LevelGen
         /// 打断视线的同时留出绕行通道；登记在这里供墙体生成与视线审计共用。
         /// </summary>
         public List<RectF> HallBreaks = new List<RectF>();
+
+        /// <summary>
+        /// 门所在墙的方位 → 门洞外法线（单位向量，指向门外）。未知枚举值按南墙处理：
+        /// 宁可把门立歪也不要在这里抛异常——归一化是纯回填步骤，不允许让生成失败。
+        /// </summary>
+        public static Vector2 SideNormal(DoorSide s)
+        {
+            switch (s)
+            {
+                case DoorSide.North: return new Vector2(0f, 1f);
+                case DoorSide.West: return new Vector2(-1f, 0f);
+                case DoorSide.East: return new Vector2(1f, 0f);
+                case DoorSide.South:
+                default: return new Vector2(0f, -1f);
+            }
+        }
+
+        /// <summary>
+        /// 空间归一化（WP2a）：只回填新字段——走廊轮廓/长轴/朝向/角色、房间 yaw、门法线。
+        /// 既有字段（Rect/Center/Side/Width/Corridor/OtherRoom）一个都不改，所以墙、导航、
+        /// 标识这些消费者读到的还是归一化之前的值（零行为变化）。幂等，可重复调用。
+        /// </summary>
+        public void NormalizeSpaceFrames()
+        {
+            for (int i = 0; i < Corridors.Count; i++)
+            {
+                // struct 在 List 里：必须 copy-out / 改 / 写回，否则编译直接 CS1612
+                Corridor c = Corridors[i];
+                if (c.Outline == null || c.Outline.Length < 3) c.Outline = PolyGeom.RectPoly(c.Rect);
+                // 竖直口径必须与审计一致：门斗的 3m 长轴会被 W/H 比大小判反，所以 Vertical 优先
+                bool vertical = c.Vertical || c.Rect.H >= c.Rect.W;
+                c.Dir = vertical ? new Vector2(0f, 1f) : new Vector2(1f, 0f);
+                c.Length = Mathf.Max(c.Rect.W, c.Rect.H);
+                c.Width = Mathf.Min(c.Rect.W, c.Rect.H);
+                c.Yaw = 0f;
+                c.Role = c.Main ? CorridorRole.ZoneMain : CorridorRole.ZoneSub;
+                Corridors[i] = c;
+            }
+
+            for (int i = 0; i < Rooms.Count; i++)
+            {
+                Room r = Rooms[i];
+                r.Yaw = 0f;
+                if (r.HasDoor)
+                {
+                    Door d = r.Door;
+                    d.Normal = SideNormal(d.Side);
+                    r.Door = d;
+                }
+                if (r.ExtraDoors != null)
+                {
+                    for (int k = 0; k < r.ExtraDoors.Count; k++)
+                    {
+                        Door d = r.ExtraDoors[k];
+                        d.Normal = SideNormal(d.Side);
+                        r.ExtraDoors[k] = d;
+                    }
+                }
+                Rooms[i] = r;
+            }
+
+            for (int i = 0; i < LoopDoors.Count; i++)
+            {
+                Door d = LoopDoors[i];
+                d.Normal = SideNormal(d.Side);
+                LoopDoors[i] = d;
+            }
+
+            for (int i = 0; i < CorridorOpenings.Count; i++)
+            {
+                Door d = CorridorOpenings[i];
+                d.Normal = SideNormal(d.Side);
+                CorridorOpenings[i] = d;
+            }
+        }
 
         /// <summary>房间真实面积（扣掉切角/贴外廓裁掉的三角区），不是包围盒面积。</summary>
         public float RoomArea

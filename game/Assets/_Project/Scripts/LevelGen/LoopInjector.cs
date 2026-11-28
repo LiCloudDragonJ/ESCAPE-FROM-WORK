@@ -102,7 +102,7 @@ namespace EscapeFromWork.LevelGen
                         // 必须已经连通：否则加的是桥，环数不涨。
                         if (Find(parent, i) != Find(parent, j)) continue;
 
-                        Door d;
+                        Door d = default; // 结构体逐字段赋值，显式 default 才能满足明确赋值（Door 新增 Normal 字段）
                         d.Center = center;
                         d.Side = side;
                         d.Width = Mathf.Clamp(overlap * 0.4f, 1.0f, 1.6f);

@@ -349,7 +349,7 @@ namespace EscapeFromWork.LevelGen
             bool nearSide = ((Mathf.FloorToInt(line / VestibuleLength) + Mathf.FloorToInt(across)) & 1) == 0;
             float centre = nearSide ? across + margin + half : across + band - margin - half;
 
-            Door d;
+            Door d = default; // Door 新增 Normal 字段：逐字段赋值前必须显式初始化
             d.Width = width;
             d.Corridor = -1;
             d.OtherRoom = -1;
@@ -471,7 +471,7 @@ namespace EscapeFromWork.LevelGen
 
         static void AddOpening(List<Door> openings, Piece target, DoorSide side, float along)
         {
-            Door d;
+            Door d = default; // Door 新增 Normal 字段：逐字段赋值前必须显式初始化
             d.Width = SideOpeningWidth;
             d.Corridor = -1;
             d.OtherRoom = -1;
