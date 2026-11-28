@@ -144,6 +144,60 @@ namespace EscapeFromWork.Tests
             Assert.That(Vector2.Dot(fit.Dir, dir), Is.EqualTo(1f).Within(1e-4f));
         }
 
+        // ------------------------------------------------------------- 内切圆
+
+        [Test]
+        public void InscribedCircle_Square_IsHalfSideFromEdge()
+        {
+            Vector2 center;
+            float radius;
+            Vector2[] square = Rect(0f, 0f, 20f, 20f);
+            Assert.That(PolyGeom.InscribedCircle(square, 32, out center, out radius), Is.True);
+            // 20x20 正方形：最大内切圆半径 10，圆心在中心（采样误差 1 个网格 ≈ 0.6m）
+            Assert.That(radius, Is.EqualTo(10f).Within(1f));
+            Assert.That(center.x, Is.EqualTo(10f).Within(1f));
+            Assert.That(center.y, Is.EqualTo(10f).Within(1f));
+            Assert.That(PolyGeom.InscribedWidth(square, 32), Is.EqualTo(2f * radius).Within(1e-3f));
+        }
+
+        [Test]
+        public void InscribedCircle_LShape_IsBoundedByShortLeg()
+        {
+            // L 形：20x20 的大正方形挖掉右上 12x12，最宽处是左下 20x8 与 8x20 的两条腿
+            Vector2[] l = PolyGeom.Simplify(new[]
+            {
+                new Vector2(0f, 0f), new Vector2(20f, 0f), new Vector2(20f, 8f),
+                new Vector2(8f, 8f), new Vector2(8f, 20f), new Vector2(0f, 20f),
+            }, 1e-3f);
+            Assert.That(PolyGeom.IsCcw(l), Is.True);
+
+            Vector2 center;
+            float radius;
+            Assert.That(PolyGeom.InscribedCircle(l, 32, out center, out radius), Is.True);
+            // 拐角内侧的 8x8 小方块：半径上限 4，圆心应落在 (4,4) 附近
+            Assert.That(radius, Is.EqualTo(4f).Within(0.8f));
+            Assert.That(center.x, Is.EqualTo(4f).Within(1f));
+            Assert.That(center.y, Is.EqualTo(4f).Within(1f));
+        }
+
+        [Test]
+        public void InscribedCircle_ThinTriangle_CenterNearWideEnd()
+        {
+            // 细长三角形：底边在 x=0（长 6），顶点在 (60, 0) → 圆心应靠近 x=0 的宽端
+            Vector2[] tri = new[]
+            {
+                new Vector2(0f, -3f), new Vector2(60f, 0f), new Vector2(0f, 3f),
+            };
+            Assert.That(PolyGeom.IsCcw(tri), Is.True);
+
+            Vector2 center;
+            float radius;
+            Assert.That(PolyGeom.InscribedCircle(tri, 32, out center, out radius), Is.True);
+            Assert.That(radius, Is.GreaterThan(1f));
+            // 60x6 的三角形，内切圆贴着底边，圆心 x 最多到 3 左右；绝不能跑到尖的那头
+            Assert.That(center.x, Is.LessThan(6f));
+        }
+
         // ------------------------------------------------------------- 裁剪 / 切分
 
         [Test]

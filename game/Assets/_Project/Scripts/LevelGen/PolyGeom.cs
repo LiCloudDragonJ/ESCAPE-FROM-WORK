@@ -481,22 +481,23 @@ namespace EscapeFromWork.LevelGen
         }
 
         /// <summary>
-        /// 内切宽度（最大内切圆直径）：在 bbox 内按 samples×samples 网格采样，只取落在轮廓内的点，
-        /// 返回 2 × max(DistanceToEdge)。斜切的楔形房外接矩形长宽比可能很大，但内切宽度足够就还是能住人。
-        /// 空/退化轮廓返回 0。
+        /// 最大内切圆（近似）：在最小外接矩形的坐标系里按 samples×samples 网格采样，
+        /// 取"落在轮廓内、离边最远"的样本点作为圆心，radius = 该点到边的距离。
+        /// 采样点用 FitOrientedRect 的坐标系而不是世界 bbox，同一形状被旋转过也得到同样的结果。
+        /// 空/退化轮廓返回 false、radius = 0。
         /// </summary>
-        public static float InscribedWidth(Vector2[] outline, int samples = 16)
+        public static bool InscribedCircle(Vector2[] outline, int samples, out Vector2 center, out float radius)
         {
-            if (outline == null || outline.Length < 3) return 0f;
+            center = Vector2.zero;
+            radius = 0f;
+            if (outline == null || outline.Length < 3) return false;
             if (samples < 2) samples = 2;
             RectF b = BoundsOf(outline);
-            if (b.W <= 1e-4f || b.H <= 1e-4f) return 0f;
-            // 在"最小外接矩形"的坐标系里采样：随机旋转过的同一形状会得到同一个值，
-            // 不会因为世界系网格对齐不同而在 3.0 长宽比这类阈值上抖来抖去。
+            if (b.W <= 1e-4f || b.H <= 1e-4f) return false;
             OrientedRect fit = FitOrientedRect(outline);
             Vector2 dir = fit.Dir.sqrMagnitude > 1e-8f ? fit.Dir.normalized : Vector2.right;
             Vector2 perp = new Vector2(-dir.y, dir.x);
-            if (fit.Length <= 1e-4f || fit.Width <= 1e-4f) return 0f;
+            if (fit.Length <= 1e-4f || fit.Width <= 1e-4f) return false;
             float best = 0f;
             for (int iy = 0; iy <= samples; iy++)
             {
@@ -507,10 +508,26 @@ namespace EscapeFromWork.LevelGen
                     Vector2 q = fit.Center + dir * u + perp * v;
                     if (!Contains(outline, q)) continue;
                     float d = DistanceToEdge(outline, q);
-                    if (d > best) best = d;
+                    if (d > best)
+                    {
+                        best = d;
+                        center = q;
+                    }
                 }
             }
-            return best * 2f;
+            radius = best;
+            return best > 0f;
+        }
+
+        /// <summary>
+        /// 内切宽度（最大内切圆直径）：斜切出来的楔形房，外接矩形长宽比可能很大，
+        /// 但内切宽度够就还是能住人。空/退化轮廓返回 0。
+        /// </summary>
+        public static float InscribedWidth(Vector2[] outline, int samples = 16)
+        {
+            Vector2 center;
+            float radius;
+            return InscribedCircle(outline, samples, out center, out radius) ? radius * 2f : 0f;
         }
 
         public static float DistanceToEdge(Vector2[] p, Vector2 q)

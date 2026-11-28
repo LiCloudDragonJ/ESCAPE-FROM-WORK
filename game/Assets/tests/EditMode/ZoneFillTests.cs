@@ -121,16 +121,21 @@ namespace EscapeFromWork.Tests
         }
 
         /// <summary>cal4：这间房能不能开门——与同区的区内走廊或任一边界走廊共享 ≥1.2m 边。</summary>
-        static bool HasAnyFrontage(FloorPlan plan, Room room)
+        static bool HasAnyFrontage(FloorPlan plan, Room room, List<ZoneFill.ZoneFillStats> stats)
         {
-            for (int c = 0; c < plan.Corridors.Count; c++)
+            int z = room.ZoneIndex;
+            if (stats != null && z >= 0 && z < stats.Count)
             {
-                Corridor cor = plan.Corridors[c];
-                if (cor.Outline == null || cor.Outline.Length < 3) continue;
-                // 只认同区的区内走廊（别的区的走廊出现在隔壁区域的房里只可能是擦到边）。
-                if (ZoneOfCorridor(plan, cor) != room.ZoneIndex) continue;
-                if (PolyGeom.FindSharedEdge(room.Outline, cor.Outline, ZoneFill.FrontageTol,
-                    ZoneFill.FrontageMin).HasValue) return true;
+                // cal5：用 ZoneFill 自己记录的走廊下标区间，避免"别的区的走廊恰好落在本区"这种误判。
+                int first = stats[z].CorridorFirst;
+                int last = Mathf.Min(plan.Corridors.Count, first + stats[z].CorridorsPerZone);
+                for (int c = first; c < last; c++)
+                {
+                    Corridor cor = plan.Corridors[c];
+                    if (cor.Outline == null || cor.Outline.Length < 3) continue;
+                    if (PolyGeom.FindSharedEdge(room.Outline, cor.Outline, ZoneFill.FrontageTol,
+                        ZoneFill.FrontageMin).HasValue) return true;
+                }
             }
             for (int b = 0; b < plan.ZoneBoundaries.Count; b++)
             {
@@ -453,17 +458,28 @@ namespace EscapeFromWork.Tests
                 Room room = plan.Rooms[i];
                 string tag = Tag(seed) + "房间 " + i;
 
-                Assert.IsTrue(room.Type == RoomType.Normal || room.Type == RoomType.Riser,
-                    tag + " Type 只能是 Normal 或 Riser，实际 " + room.Type);
-                if (room.Type == RoomType.Riser)
+                Assert.IsTrue(room.Type == RoomType.Normal || room.Type == RoomType.Riser
+                        || room.Type == RoomType.Storage,
+                    tag + " Type 只能是 Normal / Riser / Storage，实际 " + room.Type);
+                if (room.Type == RoomType.Storage)
+                {
+                    // cal5：Storage = 临街但过不了办公房形状的畸形小间（≥12㎡、内切 ≥2.6m），必须能开门。
+                    float storageArea = RoomShape.OutlineArea(room.Outline);
+                    Assert.Less(storageArea, 150f + 1e-3f,
+                        tag + " Storage 只承接 <150㎡ 的畸形小间，实际 " + storageArea.ToString("F1") + "㎡");
+                    Assert.GreaterOrEqual(PolyGeom.InscribedWidth(room.Outline),
+                        ZoneFill.MinNormalRoomWidth - 1e-2f, tag + " Storage 内切宽度不足");
+                    Assert.AreEqual(FacilityKind.Storage, room.Facility, tag + " Storage 房的 Facility 应为 Storage");
+                }
+                else if (room.Type == RoomType.Riser)
                 {
                     float riserArea = RoomShape.OutlineArea(room.Outline);
-                    // cal4：Riser = 面积 <56㎡，或过不了办公房的形状口径（短边 8m、长边 30m、长宽比 3、楔形填不满外接矩形），
-                    // 或者是被别的房四面夹住、连一段 1.2m 临街面都开不出门的降级房。
-                    bool service = riserArea < ZoneFill.MinNormalRoomArea - 1e-3f
-                        || !ZoneFill.RoomShapeOk(room.Outline)
-                        || !HasAnyFrontage(plan, room);
-                    Assert.IsTrue(service, tag + " Riser 只允许是 <56㎡ 或形状不够可住口径的降级房，实际 "
+                    // cal5：Riser 只允许是小碎块（<150㎡），且必须满足"面积<56 或 形状不过 或 无临街"之一。
+                    bool service = riserArea < 150f + 1e-3f
+                        && (riserArea < ZoneFill.MinNormalRoomArea - 1e-3f
+                            || !ZoneFill.RoomShapeOk(room.Outline)
+                            || !HasAnyFrontage(plan, room, stats));
+                    Assert.IsTrue(service, tag + " Riser 只允许是 <150㎡ 且开不了门/形状不够的降级房，实际 "
                         + riserArea.ToString("F1") + "㎡ / 内切宽 "
                         + PolyGeom.InscribedWidth(room.Outline).ToString("F2") + "m");
                     Assert.AreEqual(FacilityKind.Riser, room.Facility, tag + " Riser 房的 Facility 应为 Riser");

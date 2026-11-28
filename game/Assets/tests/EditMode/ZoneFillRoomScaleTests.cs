@@ -77,8 +77,9 @@ namespace EscapeFromWork.Tests
                         s.Areas.Add(a);
                         s.Rooms.Add(room);
                     }
-                    else
+                    else if (room.Type == RoomType.Riser)
                     {
+                        // cal5：只有 Riser 算服务间；Storage 是临街畸形小间，不计入任何一侧。
                         risers++;
                     }
                 }

@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 using EscapeFromWork.LevelGen;
@@ -89,6 +89,9 @@ namespace EscapeFromWork.Tests
 
             float totalCorrArea = 0f;
             float totalPieceArea = 0f;
+            float totalRiserArea = 0f;
+            int totalStorages = 0;
+            float totalStorageArea = 0f;
             int totalEndsOnEdge = 0;
             int totalZoneCorridors = 0;
             int totalMains = 0;
@@ -115,6 +118,9 @@ namespace EscapeFromWork.Tests
 
                 totalCorrArea += corrArea;
                 totalPieceArea += s.PieceArea;
+                totalRiserArea += s.RiserArea;
+                totalStorages += s.Storages;
+                totalStorageArea += s.StorageArea;
                 totalEndsOnEdge += endsOnEdge;
                 totalZoneCorridors += corridorPieces;
                 totalMains += mainPieces;
@@ -122,7 +128,8 @@ namespace EscapeFromWork.Tests
                 Debug.Log("[ZFCAL3] seed=" + seed + " zone=" + s.ZoneIndex + " gram=" + zone.Grammar
                     + " area=" + s.PieceArea.ToString("F1")
                     + " rooms=" + s.Rooms + " normal=" + NormalRoomsOf(plan, s.ZoneIndex)
-                    + " risers=" + s.Risers + " corridors=" + s.Corridors
+                    + " risers=" + s.Risers + " storages=" + s.Storages
+                    + " storageArea=" + s.StorageArea.ToString("F1") + " corridors=" + s.Corridors
                     + " bandPieces=" + s.CorridorsPerZone
                     + " corrPieces=" + corridorPieces
                     + " mains=" + mainPieces + " bands=" + (corridorPieces - mainPieces)
@@ -154,6 +161,22 @@ namespace EscapeFromWork.Tests
             float asp90 = Percentile(aspects, 0.90f);
             float aspMax = aspects.Count > 0 ? aspects[aspects.Count - 1] : 0f;
 
+            // 报告用：本 seed 的普通房面积中位数与四档分布（与 RoomScale 的档位口径一致）。
+            List<float> areas = new List<float>();
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Room room = plan.Rooms[i];
+                if (room.Type != RoomType.Normal || room.Facility != FacilityKind.Office) continue;
+                if (room.Outline == null || room.Outline.Length < 3) continue;
+                areas.Add(PolyGeom.Area(room.Outline));
+            }
+            areas.Sort();
+            float median = Percentile(areas, 0.5f);
+            float b1 = Share(areas, 56f, 113f);
+            float b2 = Share(areas, 113f, 200f);
+            float b3 = Share(areas, 200f, 400f);
+            float b4 = Share(areas, 400f, 100000f);
+
             Debug.Log("[ZFCAL3] seed=" + seed + " zones=" + stats.Count + " normalRooms=" + rooms
                 + " frontaged=" + frontaged
                 + " floorRatio=" + (rooms > 0 ? (frontaged / (float)rooms).ToString("F3") : "n/a")
@@ -163,8 +186,27 @@ namespace EscapeFromWork.Tests
                 + " corridorArea=" + totalCorrArea.ToString("F1")
                 + " corridorShare=" + (totalPieceArea > 1f ? (totalCorrArea / totalPieceArea).ToString("F3") : "n/a")
                 + " endsOnEdge=" + totalEndsOnEdge + "/" + (totalZoneCorridors * 2)
+                + " riserArea=" + totalRiserArea.ToString("F1")
+                + " riserAreaShare=" + (totalPieceArea > 1f ? (totalRiserArea / totalPieceArea).ToString("F3") : "n/a")
+                + " storages=" + totalStorages + " storageArea=" + totalStorageArea.ToString("F1")
+                + " storageAreaShare=" + (totalPieceArea > 1f ? (totalStorageArea / totalPieceArea).ToString("F3") : "n/a")
                 + " aspectP50=" + asp50.ToString("F2") + " aspectP90=" + asp90.ToString("F2")
-                + " aspectMax=" + aspMax.ToString("F2") + " maxLongSide=" + maxLong.ToString("F1"));
+                + " aspectMax=" + aspMax.ToString("F2") + " maxLongSide=" + maxLong.ToString("F1")
+                + " median=" + median.ToString("F1")
+                + " b1=" + b1.ToString("F3") + " b2=" + b2.ToString("F3")
+                + " b3=" + b3.ToString("F3") + " b4=" + b4.ToString("F3"));
+        }
+
+        /// <summary>面积落在 [min,max) 的占比（报告口径）。</summary>
+        static float Share(List<float> sorted, float min, float max)
+        {
+            if (sorted.Count == 0) return 0f;
+            int n = 0;
+            for (int i = 0; i < sorted.Count; i++)
+            {
+                if (sorted[i] >= min && sorted[i] < max) n++;
+            }
+            return n / (float)sorted.Count;
         }
 
         static float Percentile(List<float> sorted, float q)
@@ -262,8 +304,135 @@ namespace EscapeFromWork.Tests
                 + "），房间还是一片格子纸");
         }
 
-        // ------------------------------------------------------------ 3. 每区都有临街房
+        // ------------------------------------------------------------ 3. cal5：Riser 只能是小碎块
 
+        [Test]
+        public void RiserAreaShare_IsAtMostTenPercent([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            float pieceArea = 0f;
+            float riserArea = 0f;
+            int risers = 0;
+            for (int z = 0; z < stats.Count; z++)
+            {
+                pieceArea += stats[z].PieceArea;
+                riserArea += stats[z].RiserArea;
+                risers += stats[z].Risers;
+            }
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                if (plan.Rooms[i].Type != RoomType.Riser) continue;
+                // 同一间 Riser 不能既算在别处又漏算：以 plan 里实到的面积为上限做交叉校验。
+                Assert.LessOrEqual(RoomShape.AreaOf(plan.Rooms[i]), 400f,
+                    Tag(seed) + "房间 " + i + " 是 Riser 但面积过大（应被切分成普通房）");
+            }
+
+            Assert.Greater(pieceArea, 1000f, Tag(seed) + "区域面积之和太小，样本不足");
+            float share = riserArea / pieceArea;
+
+            // 排错用分桶：面积 <60 的碎渣、60–150 的"形状不过"、60–150 的"开不了门"。
+            float tinyArea = 0f;
+            float shapeArea = 0f;
+            float noFrontArea = 0f;
+            int tiny = 0;
+            int shapeBad = 0;
+            int noFront = 0;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Room room = plan.Rooms[i];
+                if (room.Type != RoomType.Riser) continue;
+                float a = RoomShape.AreaOf(room);
+                if (a < 60f) { tiny++; tinyArea += a; }
+                else if (!ZoneFill.RoomShapeOk(room.Outline)) { shapeBad++; shapeArea += a; }
+                else { noFront++; noFrontArea += a; }
+            }
+
+            Assert.LessOrEqual(share, 0.10f,
+                Tag(seed) + "Riser 面积占楼层 " + share.ToString("F3") + "（" + riserArea.ToString("F1")
+                + " / " + pieceArea.ToString("F1") + "㎡，" + risers + " 间），超过 10% 会变成一片紫色补丁；"
+                + "分桶 <60㎡ " + tiny + " 间/" + tinyArea.ToString("F0") + "㎡，形状不过 " + shapeBad + " 间/"
+                + shapeArea.ToString("F0") + "㎡，开不了门 " + noFront + " 间/" + noFrontArea.ToString("F0") + "㎡");
+        }
+
+        // ------------------------------------------------------------ 3b. cal5：Storage 是临街畸形间
+
+        [Test]
+        public void StorageAreaShare_IsAtMostTwentyPercent([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            float pieceArea = 0f;
+            float storageArea = 0f;
+            int storages = 0;
+            for (int z = 0; z < stats.Count; z++)
+            {
+                pieceArea += stats[z].PieceArea;
+                storageArea += stats[z].StorageArea;
+                storages += stats[z].Storages;
+            }
+            Assert.Greater(pieceArea, 1000f, Tag(seed) + "区域面积之和太小，样本不足");
+
+            // 统计值必须和 plan 里实到的 Storage 房对得上（合并/降级后不许漏账）。
+            float actual = 0f;
+            int actualCount = 0;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                if (plan.Rooms[i].Type != RoomType.Storage) continue;
+                actual += RoomShape.AreaOf(plan.Rooms[i]);
+                actualCount++;
+            }
+            Assert.AreEqual(actualCount, storages, Tag(seed) + "Storage 计数与 plan.Rooms 不符");
+            Assert.AreEqual(actual, storageArea, 5f, Tag(seed) + "Storage 面积与 plan.Rooms 不符");
+
+            float share = storageArea / pieceArea;
+            Assert.LessOrEqual(share, 0.20f,
+                Tag(seed) + "Storage 面积占楼层 " + share.ToString("F3") + "（" + storageArea.ToString("F1")
+                + " / " + pieceArea.ToString("F1") + "㎡，" + storages + " 间），超过 20% 说明楔形太多");
+        }
+
+        [Test]
+        public void EveryStorageRoomHasFrontage([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            int checkedRooms = 0;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Room room = plan.Rooms[i];
+                if (room.Type != RoomType.Storage) continue;
+                checkedRooms++;
+                Assert.IsTrue(HasPlanFrontage(plan, room), Tag(seed) + "房间 " + i
+                    + " 是 Storage 但开不了门（Storage 只收临街畸形间，死角应并进走廊/邻房）");
+            }
+            // 没有 Storage 也合法（某些 seed 的楔形都被并掉了），这里只做抽查下限提示。
+            if (checkedRooms == 0) Assert.Pass(Tag(seed) + "没有 Storage 房");
+        }
+
+        /// <summary>世界系：房间轮廓是否贴着任一条走廊（含边界走廊）≥1.2m。</summary>
+        static bool HasPlanFrontage(FloorPlan plan, Room room)
+        {
+            for (int c = 0; c < plan.Corridors.Count; c++)
+            {
+                Corridor cor = plan.Corridors[c];
+                if (cor.Outline == null || cor.Outline.Length < 3) continue;
+                if (PolyGeom.FindSharedEdge(room.Outline, cor.Outline, ZoneFill.FrontageTol,
+                    ZoneFill.FrontageMin).HasValue) return true;
+            }
+            for (int b = 0; b < plan.ZoneBoundaries.Count; b++)
+            {
+                Corridor bc = plan.ZoneBoundaries[b];
+                if (bc.Outline == null || bc.Outline.Length < 3) continue;
+                if (PolyGeom.FindSharedEdge(room.Outline, bc.Outline, ZoneFill.FrontageTol,
+                    ZoneFill.FrontageMin).HasValue) return true;
+            }
+            return false;
+        }
+
+        // ------------------------------------------------------------ 3. 每区都有临街房
         [Test]
         public void EveryZoneWithRooms_HasFrontageRooms([Values(1, 7, 42)] int seed)
         {
@@ -430,10 +599,10 @@ namespace EscapeFromWork.Tests
             }
         }
 
-        // ------------------------------------------------------------ 9. cal4：普通房形状（短边 8–18m、长宽比 ≤3、长边 ≤30m）
+        // ------------------------------------------------------------ 9. cal5：普通房形状按面积分档
 
         [Test]
-        public void NormalRooms_KeepCal4Shapes([Values(1, 7, 42)] int seed)
+        public void NormalRooms_KeepCal5Shapes([Values(1, 7, 42)] int seed)
         {
             List<ZoneFill.ZoneFillStats> stats;
             FloorPlan plan = Build(seed, out stats);
@@ -449,15 +618,20 @@ namespace EscapeFromWork.Tests
                 float shortSide = PolyGeom.InscribedWidth(room.Outline);
                 float longSide = Mathf.Max(fit.Length, fit.Width);
                 float area = RoomShape.AreaOf(room);
+                float minShort = ZoneFill.MinRoomShortSideFor(area);
+                float maxAspect = ZoneFill.MaxRoomAspectFor(area);
+                float maxLong = ZoneFill.MaxRoomLongSideFor(area);
                 string tag = Tag(seed) + "房间 " + i + "（内切 " + shortSide.ToString("F2") + "×"
                     + longSide.ToString("F2") + "，" + area.ToString("F0") + "㎡）";
-                Assert.GreaterOrEqual(shortSide, ZoneFill.MinRoomShortSideFor(area) - 1e-2f,
-                    tag + " 内切宽度低于可住下限 " + ZoneFill.MinRoomShortSideFor(area).ToString("F2") + "m");
-                Assert.LessOrEqual(longSide, ZoneFill.MaxRoomLongSide + 1e-2f, tag + " 长边 >30m");
-                Assert.LessOrEqual(longSide, shortSide * ZoneFill.MaxRoomAspect + 1e-2f, tag + " 长宽比 >3");
+                Assert.GreaterOrEqual(shortSide, minShort - 1e-2f,
+                    tag + " 内切宽度低于可住下限 " + minShort.ToString("F2") + "m");
+                Assert.LessOrEqual(longSide, maxLong + 1e-2f,
+                    tag + " 长边 >" + maxLong.ToString("F0") + "m");
+                Assert.LessOrEqual(longSide, shortSide * maxAspect + 1e-2f,
+                    tag + " 长宽比 >" + maxAspect.ToString("F0"));
                 checkedRooms++;
             }
-            // cal4 的口径下很多开不了门的房会降级成 Riser，普通办公房数量比 cal3 少，60 间足以覆盖形状。
+            // cal4/cal5 的口径下不少开不了门的小房会降级成 Riser，普通办公房数量比 cal3 少，60 间足以覆盖形状。
             Assert.Greater(checkedRooms, 60, Tag(seed) + "普通办公房太少（" + checkedRooms + " 间），形状断言覆盖不足");
         }
     }
