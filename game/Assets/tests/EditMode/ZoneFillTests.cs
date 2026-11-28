@@ -1,0 +1,530 @@
+using System.Collections.Generic;
+using NUnit.Framework;
+using UnityEngine;
+using EscapeFromWork.LevelGen;
+
+namespace EscapeFromWork.Tests
+{
+    /// <summary>
+    /// WP4a 区域内部填充的验收测试。
+    /// 每个 seed 都走与任务书一致的流程：旧管线先生成一份完整平面（提供 Envelope/Core/Stairs/Columns），
+    /// 清空 Rooms/Corridors/Landmarks 后重新 Split + Carve，再交给 ZoneFill.Fill。
+    /// </summary>
+    public class ZoneFillTests
+    {
+        static readonly Dictionary<int, FloorPlan> PlanCache = new Dictionary<int, FloorPlan>();
+        static readonly Dictionary<int, List<ZoneFill.ZoneFillStats>> StatsCache =
+            new Dictionary<int, List<ZoneFill.ZoneFillStats>>();
+
+        // ------------------------------------------------------------ 构造
+
+        static FloorPlan Build(int seed, out List<ZoneFill.ZoneFillStats> stats)
+        {
+            FloorPlan cached;
+            if (PlanCache.TryGetValue(seed, out cached))
+            {
+                stats = StatsCache[seed];
+                return cached;
+            }
+            FloorPlan fresh = BuildFresh(seed, out stats);
+            PlanCache[seed] = fresh;
+            StatsCache[seed] = stats;
+            return fresh;
+        }
+
+        static FloorPlan BuildFresh(int seed, out List<ZoneFill.ZoneFillStats> stats)
+        {
+            FloorSpec spec = FloorSpec.Default(seed);
+            FloorPlan plan = FloorGenerator.Generate(spec);
+            plan.Rooms.Clear();
+            plan.Corridors.Clear();
+            plan.Landmarks.Clear();
+
+            ZonePartition.Split(plan, spec, new System.Random(unchecked(seed * 4517 + 97)), RaidThemePlan.Draw(seed));
+            ZoneConnect.Carve(plan, new System.Random(unchecked(seed * 4517 + 97)));
+            ZoneFill.Fill(plan, spec, new System.Random(unchecked(seed * 7919 + 11)));
+
+            stats = new List<ZoneFill.ZoneFillStats>(ZoneFill.LastStats);
+            return plan;
+        }
+
+        static string Tag(int seed)
+        {
+            return "seed " + seed + ": ";
+        }
+
+        // ------------------------------------------------------------ 工具
+
+        static int CountRooms(FloorPlan plan, int zoneIndex)
+        {
+            int n = 0;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+                if (plan.Rooms[i].ZoneIndex == zoneIndex) n++;
+            return n;
+        }
+
+        static bool InAnyPiece(Zone zone, Vector2 p)
+        {
+            if (zone.Pieces == null) return false;
+            for (int i = 0; i < zone.Pieces.Count; i++)
+                if (PolyGeom.Contains(zone.Pieces[i], p)) return true;
+            return false;
+        }
+
+        static Vector2 AveragePoint(Vector2[] outline)
+        {
+            Vector2 sum = Vector2.zero;
+            for (int i = 0; i < outline.Length; i++) sum += outline[i];
+            return sum / Mathf.Max(1, outline.Length);
+        }
+
+        static int ZoneOfCorridor(FloorPlan plan, Corridor c)
+        {
+            Vector2 center = AveragePoint(c.Outline);
+            for (int z = 0; z < plan.ZoneRegions.Count; z++)
+                if (InAnyPiece(plan.ZoneRegions[z], center)) return z;
+            return -1;
+        }
+
+        static FloorGrammar GrammarOf(Zone zone)
+        {
+            return GrammarLibrary.Has(zone.Grammar)
+                ? GrammarLibrary.Get(zone.Grammar)
+                : GrammarLibrary.Get("grid");
+        }
+
+        static bool IsZoneCorridor(Corridor c)
+        {
+            return c.Role == CorridorRole.ZoneMain || c.Role == CorridorRole.ZoneSub;
+        }
+
+        static bool AttachesToBoundary(FloorPlan plan, Corridor c)
+        {
+            for (int i = 0; i < plan.ZoneBoundaries.Count; i++)
+            {
+                Corridor b = plan.ZoneBoundaries[i];
+                if (b.Outline == null || b.Outline.Length < 3) continue;
+                if (PolyGeom.FindSharedEdge(c.Outline, b.Outline, 0.05f, 2f).HasValue) return true;
+            }
+            return false;
+        }
+
+        // ------------------------------------------------------------ 1. 每区至少一间房
+
+        [Test]
+        public void Fill_EveryZoneHasAtLeastOneRoom([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            Assert.Greater(plan.ZoneRegions.Count, 0, Tag(seed) + "区域数为 0");
+            for (int z = 0; z < plan.ZoneRegions.Count; z++)
+            {
+                Assert.Greater(CountRooms(plan, z), 0, Tag(seed) + "区域 " + z + "（" + plan.ZoneRegions[z].Grammar + "）没有房间");
+            }
+            Assert.AreEqual(plan.ZoneRegions.Count, stats.Count, Tag(seed) + "LastStats 条数与区域数不一致");
+        }
+
+        // ------------------------------------------------------------ 2. 房间落在本区凸块内
+
+        [Test]
+        public void Fill_RoomsStayInsideTheirZonePieces([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Room room = plan.Rooms[i];
+                Assert.IsTrue(room.ZoneIndex >= 0 && room.ZoneIndex < plan.ZoneRegions.Count,
+                    Tag(seed) + "房间 ZoneIndex 越界: " + room.ZoneIndex);
+                Zone zone = plan.ZoneRegions[room.ZoneIndex];
+
+                Assert.IsTrue(InAnyPiece(zone, AveragePoint(room.Outline)),
+                    Tag(seed) + "房间中心不在区域 " + room.ZoneIndex + " 的凸块内");
+                for (int k = 0; k < room.Outline.Length; k++)
+                {
+                    Assert.IsTrue(InAnyPiece(zone, room.Outline[k]),
+                        Tag(seed) + "房间顶点 " + k + "（" + room.Outline[k] + "）不在区域 " + room.ZoneIndex + " 的凸块内");
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ 3. 房间两两不重叠
+
+        [Test]
+        public void Fill_RoomsDoNotOverlap([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                for (int j = i + 1; j < plan.Rooms.Count; j++)
+                {
+                    Vector2[] inter = PolyGeom.IntersectConvex(plan.Rooms[i].Outline, plan.Rooms[j].Outline);
+                    if (inter == null || inter.Length < 3) continue;
+                    float area = PolyGeom.Area(inter);
+                    Assert.Less(area, 1e-2f, Tag(seed) + "房间 " + i + " 与 " + j + " 重叠 " + area + " ㎡");
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ 4. 覆盖率
+
+        [Test]
+        public void Fill_ZoneCoverageAtLeast95Percent([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            Build(seed, out stats);
+
+            for (int i = 0; i < stats.Count; i++)
+            {
+                ZoneFill.ZoneFillStats s = stats[i];
+                float denom = s.PieceArea - s.SkippedArea;
+                if (denom < 1f) continue;
+                float coverage = s.CoveredArea / denom;
+                Assert.GreaterOrEqual(coverage, 0.95f,
+                    Tag(seed) + "区域 " + s.ZoneIndex + " 覆盖率 " + (coverage * 100f).ToString("F1") + "%（覆盖 "
+                    + s.CoveredArea.ToString("F1") + " / " + denom.ToString("F1") + "㎡）");
+                Assert.LessOrEqual(s.CoveredArea, s.PieceArea + 0.5f,
+                    Tag(seed) + "区域 " + s.ZoneIndex + " 覆盖面积超过凸块面积（重复计数）");
+            }
+        }
+
+        // ------------------------------------------------------------ 5. 地标大厅
+
+        [Test]
+        public void Fill_LandmarkZonesGetTheirHall([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            FloorSpec spec = FloorSpec.Default(seed);
+            FacilityKind expectedKind = RaidThemePlan.Draw(seed).FloorLandmark[spec.FloorIndex];
+            if (expectedKind == FacilityKind.None)
+            {
+                Assert.AreEqual(0, plan.Landmarks.Count, Tag(seed) + "无地标楼层不应生成地标登记");
+                return;
+            }
+
+            int landmarks = 0;
+            for (int z = 0; z < plan.ZoneRegions.Count; z++)
+            {
+                Zone zone = plan.ZoneRegions[z];
+                if (!zone.HasLandmark || zone.LandmarkKind == FacilityKind.None) continue;
+                landmarks++;
+
+                Vector2 dims = ZoneFill.LandmarkFootprint(zone.LandmarkKind);
+                float expected = dims.x * dims.y;
+
+                float hallArea = 0f;
+                for (int i = 0; i < plan.Rooms.Count; i++)
+                {
+                    Room room = plan.Rooms[i];
+                    if (room.ZoneIndex != z) continue;
+                    if (room.Facility != zone.LandmarkKind) continue;
+                    hallArea += RoomShape.OutlineArea(room.Outline);
+                }
+                Assert.GreaterOrEqual(hallArea, expected * 0.9f - 0.5f,
+                    Tag(seed) + "区域 " + z + "（" + zone.LandmarkKind + "）大厅面积 " + hallArea.ToString("F1")
+                    + "㎡ < 下限 90%（" + expected.ToString("F1") + "㎡）");
+
+                bool found = false;
+                for (int i = 0; i < plan.Landmarks.Count; i++)
+                {
+                    Landmark lm = plan.Landmarks[i];
+                    if (lm.ZoneIndex != z) continue;
+                    if (lm.Kind != zone.LandmarkKind) continue;
+                    if (lm.Outline == null || lm.Outline.Length < 3) continue;
+                    found = true;
+                }
+                Assert.IsTrue(found, Tag(seed) + "区域 " + z + " 没有登记对应的 Landmark");
+            }
+
+            Assert.GreaterOrEqual(landmarks, 1, Tag(seed) + "没有任何带地标的区域可测");
+        }
+
+        // ------------------------------------------------------------ 6. 区内走廊接边界走廊
+
+        [Test]
+        public void Fill_ZoneCorridorsAttachToBoundaryCorridors([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            Assert.Greater(plan.ZoneBoundaries.Count, 0, Tag(seed) + "没有边界走廊");
+
+            int checkedZones = 0;
+            for (int z = 0; z < plan.ZoneRegions.Count; z++)
+            {
+                Zone zone = plan.ZoneRegions[z];
+                if (GrammarOf(zone).CorridorSpacing <= 0f) continue;
+                checkedZones++;
+
+                List<Corridor> mine = new List<Corridor>();
+                for (int i = 0; i < plan.Corridors.Count; i++)
+                {
+                    Corridor c = plan.Corridors[i];
+                    if (!IsZoneCorridor(c)) continue;
+                    if (ZoneOfCorridor(plan, c) != z) continue;
+                    mine.Add(c);
+                }
+
+                Assert.Greater(mine.Count, 0, Tag(seed) + "区域 " + z + "（" + zone.Grammar + "，spacing "
+                    + GrammarOf(zone).CorridorSpacing + "）没有区内走廊");
+                for (int i = 0; i < mine.Count; i++)
+                {
+                    Assert.IsTrue(AttachesToBoundary(plan, mine[i]),
+                        Tag(seed) + "区域 " + z + " 的区内走廊 " + i + " 未与任何边界走廊共享 ≥2m 边");
+                }
+            }
+            Assert.Greater(checkedZones, 0, Tag(seed) + "没有 CorridorSpacing > 0 的区域可测");
+        }
+
+        // ------------------------------------------------------------ 7. 走廊帧
+
+        [Test]
+        public void Fill_CorridorsHaveConsistentFrames([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            Assert.Greater(plan.Corridors.Count, 0, Tag(seed) + "没有生成任何区内走廊/环廊");
+            for (int i = 0; i < plan.Corridors.Count; i++)
+            {
+                Corridor c = plan.Corridors[i];
+                string tag = Tag(seed) + "走廊 " + i + "（" + c.Role + "）";
+
+                Assert.IsTrue(PolyGeom.IsCcw(c.Outline), tag + " Outline 不是 CCW");
+                RectF b = PolyGeom.BoundsOf(c.Outline);
+                Assert.AreEqual(b.X, c.Rect.X, 1e-2f, tag + " Rect.X 与 Outline 的 AABB 不一致");
+                Assert.AreEqual(b.Y, c.Rect.Y, 1e-2f, tag + " Rect.Y 与 Outline 的 AABB 不一致");
+                Assert.AreEqual(b.W, c.Rect.W, 1e-2f, tag + " Rect.W 与 Outline 的 AABB 不一致");
+                Assert.AreEqual(b.H, c.Rect.H, 1e-2f, tag + " Rect.H 与 Outline 的 AABB 不一致");
+
+                Assert.AreEqual(1f, c.Dir.magnitude, 1e-3f, tag + " Dir 不是单位向量");
+                Assert.Greater(c.Length, 0f, tag + " Length 非正");
+                Assert.Greater(c.Width, 0f, tag + " Width 非正");
+                Assert.GreaterOrEqual(c.Length, c.Width - 1e-2f, tag + " Length < Width（长轴口径不一致）");
+                Assert.AreEqual(Mathf.Atan2(c.Dir.y, c.Dir.x), c.Yaw, 1e-3f, tag + " Yaw 与 Dir 不一致");
+
+                if (c.Role == CorridorRole.ZoneMain)
+                {
+                    Assert.IsTrue(c.Main, tag + " ZoneMain 的 Main 应为 true");
+                    Assert.AreEqual(3.6f, c.Width, 1.0f, tag + " ZoneMain 宽度偏离 3.6m 口径");
+                }
+                else if (c.Role == CorridorRole.ZoneSub)
+                {
+                    Assert.IsFalse(c.Main, tag + " ZoneSub 的 Main 应为 false");
+                    Assert.AreEqual(2.7f, c.Width, 0.8f, tag + " ZoneSub 宽度偏离 2.7m 口径");
+                }
+                else
+                {
+                    Assert.AreEqual(CorridorRole.LandmarkRing, c.Role, tag + "出现了非预期角色");
+                    Assert.IsFalse(c.Main, tag + " LandmarkRing 的 Main 应为 false");
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ 8. 房间帧
+
+        [Test]
+        public void Fill_RoomsHaveConsistentFrames([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            Assert.Greater(plan.Rooms.Count, 0, Tag(seed) + "没有生成任何房间");
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Room room = plan.Rooms[i];
+                string tag = Tag(seed) + "房间 " + i;
+
+                Assert.IsTrue(room.Type == RoomType.Normal || room.Type == RoomType.Riser,
+                    tag + " Type 只能是 Normal 或 Riser，实际 " + room.Type);
+                if (room.Type == RoomType.Riser)
+                {
+                    PolyGeom.OrientedRect fit = PolyGeom.FitOrientedRect(room.Outline);
+                    float riserArea = RoomShape.OutlineArea(room.Outline);
+                    bool service = riserArea < ZoneFill.MinNormalRoomArea - 1e-3f
+                        || Mathf.Min(fit.Length, fit.Width) < ZoneFill.MinNormalRoomWidth - 1e-3f;
+                    Assert.IsTrue(service, tag + " Riser 只允许是 <56㎡ 或净宽 <2.6m 的降级房，实际 "
+                        + riserArea.ToString("F1") + "㎡ / 宽 " + Mathf.Min(fit.Length, fit.Width).ToString("F2") + "m");
+                    Assert.AreEqual(FacilityKind.Riser, room.Facility, tag + " Riser 房的 Facility 应为 Riser");
+                }
+                else
+                {
+                    PolyGeom.OrientedRect fit = PolyGeom.FitOrientedRect(room.Outline);
+                    Assert.GreaterOrEqual(RoomShape.OutlineArea(room.Outline), ZoneFill.MinNormalRoomArea - 1e-3f,
+                        tag + " Normal 房必须 ≥ 56㎡");
+                    Assert.GreaterOrEqual(Mathf.Min(fit.Length, fit.Width), ZoneFill.MinNormalRoomWidth - 1e-3f,
+                        tag + " Normal 房净宽必须 ≥ 2.6m");
+                    Assert.AreNotEqual(FacilityKind.None, room.Facility, tag + " Facility 不应为 None");
+                }
+                Assert.IsFalse(float.IsNaN(room.Yaw), tag + " Yaw 是 NaN");
+                Assert.IsTrue(PolyGeom.IsCcw(room.Outline), tag + " Outline 不是 CCW");
+                Assert.Greater(RoomShape.OutlineArea(room.Outline), 0.5f, tag + " 面积过小");
+
+                RectF b = PolyGeom.BoundsOf(room.Outline);
+                Assert.AreEqual(b.X, room.Rect.X, 1e-2f, tag + " Rect.X 与 Outline 的 AABB 不一致");
+                Assert.AreEqual(b.Y, room.Rect.Y, 1e-2f, tag + " Rect.Y 与 Outline 的 AABB 不一致");
+                Assert.AreEqual(b.W, room.Rect.W, 1e-2f, tag + " Rect.W 与 Outline 的 AABB 不一致");
+                Assert.AreEqual(b.H, room.Rect.H, 1e-2f, tag + " Rect.H 与 Outline 的 AABB 不一致");
+            }
+        }
+
+        // ------------------------------------------------------------ 9. 跳过碎片上限
+
+        [Test]
+        public void Fill_SkippedFragmentsAreBounded([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            Build(seed, out stats);
+
+            for (int i = 0; i < stats.Count; i++)
+            {
+                ZoneFill.ZoneFillStats s = stats[i];
+                Assert.GreaterOrEqual(s.SkippedArea, -1e-3f, Tag(seed) + "区域 " + s.ZoneIndex + " SkippedArea 为负");
+                if (s.PieceArea < 1f) continue;
+                float ratio = s.SkippedArea / s.PieceArea;
+                Assert.LessOrEqual(ratio, 0.01f + 1e-4f,
+                    Tag(seed) + "区域 " + s.ZoneIndex + " 跳过碎片 " + s.SkippedArea.ToString("F2")
+                    + "㎡ / " + s.PieceArea.ToString("F1") + "㎡ = " + (ratio * 100f).ToString("F2") + "% 超过 1%");
+            }
+        }
+
+        // ------------------------------------------------------------ 10. 确定性
+
+        [Test]
+        public void Fill_SameSeedIsDeterministic([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan first = Build(seed, out stats);
+
+            List<ZoneFill.ZoneFillStats> again;
+            FloorPlan second = BuildFresh(seed, out again);
+
+            Assert.AreEqual(first.Rooms.Count, second.Rooms.Count, Tag(seed) + "两次 Fill 房间数不同");
+            Assert.AreEqual(first.Corridors.Count, second.Corridors.Count, Tag(seed) + "两次 Fill 走廊数不同");
+            Assert.AreEqual(first.Landmarks.Count, second.Landmarks.Count, Tag(seed) + "两次 Fill 地标数不同");
+
+            for (int i = 0; i < first.Rooms.Count; i++)
+            {
+                Room a = first.Rooms[i];
+                Room b = second.Rooms[i];
+                Assert.AreEqual(a.Outline.Length, b.Outline.Length, Tag(seed) + "房间 " + i + " 顶点数不同");
+                for (int k = 0; k < a.Outline.Length; k++)
+                {
+                    Assert.AreEqual(a.Outline[k].x, b.Outline[k].x, 1e-4f, Tag(seed) + "房间 " + i + " 顶点 " + k + " x 不稳定");
+                    Assert.AreEqual(a.Outline[k].y, b.Outline[k].y, 1e-4f, Tag(seed) + "房间 " + i + " 顶点 " + k + " y 不稳定");
+                }
+                Assert.AreEqual(a.Yaw, b.Yaw, 1e-4f, Tag(seed) + "房间 " + i + " Yaw 不稳定");
+                Assert.AreEqual(a.Facility, b.Facility, Tag(seed) + "房间 " + i + " Facility 不稳定");
+            }
+
+            for (int i = 0; i < first.Corridors.Count; i++)
+            {
+                Corridor a = first.Corridors[i];
+                Corridor b = second.Corridors[i];
+                Assert.AreEqual(a.Role, b.Role, Tag(seed) + "走廊 " + i + " Role 不稳定");
+                Assert.AreEqual(a.Outline.Length, b.Outline.Length, Tag(seed) + "走廊 " + i + " 顶点数不同");
+                for (int k = 0; k < a.Outline.Length; k++)
+                {
+                    Assert.AreEqual(a.Outline[k].x, b.Outline[k].x, 1e-4f, Tag(seed) + "走廊 " + i + " 顶点 " + k + " x 不稳定");
+                    Assert.AreEqual(a.Outline[k].y, b.Outline[k].y, 1e-4f, Tag(seed) + "走廊 " + i + " 顶点 " + k + " y 不稳定");
+                }
+            }
+
+            Assert.AreEqual(stats.Count, again.Count, Tag(seed) + "两次 Fill 的统计条数不同");
+            for (int i = 0; i < stats.Count && i < again.Count; i++)
+            {
+                Assert.AreEqual(stats[i].Rooms, again[i].Rooms, Tag(seed) + "区域 " + i + " 房间数不稳定");
+                Assert.AreEqual(stats[i].Corridors, again[i].Corridors, Tag(seed) + "区域 " + i + " 走廊数不稳定");
+                Assert.AreEqual(stats[i].CoveredArea, again[i].CoveredArea, 1e-2f, Tag(seed) + "区域 " + i + " 覆盖面积不稳定");
+            }
+        }
+
+        // ------------------------------------------------------------ 11. 统计自洽
+
+        [Test]
+        public void Fill_StatsCoverEveryZone([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            Assert.AreEqual(plan.ZoneRegions.Count, stats.Count, Tag(seed) + "统计条数 ≠ 区域数");
+
+            int rooms = 0;
+            int corridors = 0;
+            for (int i = 0; i < stats.Count; i++)
+            {
+                rooms += stats[i].Rooms;
+                corridors += stats[i].Corridors;
+
+                float pieceArea = 0f;
+                Zone zone = plan.ZoneRegions[stats[i].ZoneIndex];
+                if (zone.Pieces != null)
+                    for (int k = 0; k < zone.Pieces.Count; k++) pieceArea += PolyGeom.Area(zone.Pieces[k]);
+                Assert.AreEqual(pieceArea, stats[i].PieceArea, 0.5f,
+                    Tag(seed) + "区域 " + i + " 的 PieceArea 统计与 Pieces 实际面积不符");
+            }
+            Assert.AreEqual(plan.Rooms.Count, rooms, Tag(seed) + "统计房间数之和不等于 plan.Rooms");
+            Assert.AreEqual(plan.Corridors.Count, corridors, Tag(seed) + "统计走廊数之和不等于 plan.Corridors");
+        }
+
+        // ------------------------------------------------------------ 12. 追加而非清空
+
+        [Test]
+        public void Fill_DoesNotClearExistingContent()
+        {
+            int seed = 7;
+            FloorSpec spec = FloorSpec.Default(seed);
+            FloorPlan plan = FloorGenerator.Generate(spec);
+            plan.Rooms.Clear();
+            plan.Corridors.Clear();
+            plan.Landmarks.Clear();
+            ZonePartition.Split(plan, spec, new System.Random(unchecked(seed * 4517 + 97)), RaidThemePlan.Draw(seed));
+            ZoneConnect.Carve(plan, new System.Random(unchecked(seed * 4517 + 97)));
+
+            // 调用方预先放进来的房间/走廊必须原样保留
+            Room marker = new Room();
+            marker.Outline = PolyGeom.RectPoly(new RectF(-900f, -900f, 2f, 2f));
+            marker.Rect = PolyGeom.BoundsOf(marker.Outline);
+            marker.ZoneIndex = 0;
+            marker.Type = RoomType.Normal;
+            marker.Facility = FacilityKind.Office;
+            plan.Rooms.Add(marker);
+
+            Corridor pre = new Corridor();
+            pre.Outline = PolyGeom.RectPoly(new RectF(-900f, -905f, 2f, 2f));
+            pre.Rect = PolyGeom.BoundsOf(pre.Outline);
+            pre.Dir = Vector2.right;
+            pre.Length = 2f;
+            pre.Width = 2f;
+            pre.Role = CorridorRole.ZoneSub;
+            plan.Corridors.Add(pre);
+
+            ZoneFill.Fill(plan, spec, new System.Random(unchecked(seed * 7919 + 11)));
+
+            Assert.Greater(plan.Rooms.Count, 1, "Fill 之后房间数没有增加");
+            Assert.Greater(plan.Corridors.Count, 1, "Fill 之后走廊数没有增加");
+
+            bool roomKept = false;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Room r = plan.Rooms[i];
+                if (r.Rect.X > -901f && r.Rect.X < -899f && r.Facility == FacilityKind.Office) roomKept = true;
+            }
+            Assert.IsTrue(roomKept, "Fill 清掉了调用方已有的房间");
+
+            bool corridorKept = false;
+            for (int i = 0; i < plan.Corridors.Count; i++)
+            {
+                Corridor c = plan.Corridors[i];
+                if (c.Role == CorridorRole.ZoneSub && c.Rect.X > -901f && c.Rect.X < -899f) corridorKept = true;
+            }
+            Assert.IsTrue(corridorKept, "Fill 清掉了调用方已有的走廊");
+        }
+    }
+}

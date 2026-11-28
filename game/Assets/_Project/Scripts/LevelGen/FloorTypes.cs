@@ -13,7 +13,8 @@ namespace EscapeFromWork.LevelGen
     public enum DoorSide { South, North, West, East }
 
     /// <summary>走廊的几何角色：后续「区域先行」重构按角色决定走向与开口位置。</summary>
-    public enum CorridorRole { ZoneMain, ZoneSub, Boundary, LandmarkRing }
+    /// <remarks>None 只作为「老式轴对齐走廊 / 尚未标注角色」的显式标记，追加在末尾以免改变既有成员数值。</remarks>
+    public enum CorridorRole { ZoneMain, ZoneSub, Boundary, LandmarkRing, None }
 
     public struct RectF
     {
@@ -119,6 +120,7 @@ namespace EscapeFromWork.LevelGen
         public Vector2[] Outline;
         public RectF Rect;
         public int RingCorridorIndex;
+        public float Yaw;
     }
 
     public struct Door

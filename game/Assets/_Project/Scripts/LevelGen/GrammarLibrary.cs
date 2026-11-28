@@ -31,9 +31,9 @@ namespace EscapeFromWork.LevelGen
     {
         public static readonly FloorGrammar[] All =
         {
-            G("grid",     40f,  90f, 16f, 2.7f,  3f),
-            G("cubicle",  25f,  60f, 12f, 2.7f,  3f),
-            G("gallery",  18f,  70f, 10f, 2.7f,  2f),
+            G("grid",     70f, 150f, 16f, 2.7f,  3f),
+            G("cubicle",  45f, 100f, 12f, 2.7f,  3f),
+            G("gallery",  35f,  85f, 10f, 2.7f,  2f),
             G("strip",   120f, 400f, 24f, 3.6f,  4f),
             G("span",    200f, 900f,  0f, 2.7f,  5f),
             G("hall",    150f, 500f,  0f, 2.7f,  5f),
