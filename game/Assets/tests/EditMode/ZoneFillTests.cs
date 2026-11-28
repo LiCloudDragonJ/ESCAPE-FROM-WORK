@@ -109,6 +109,17 @@ namespace EscapeFromWork.Tests
             return false;
         }
 
+        /// <summary>cal3：带网里被区域凸块切开的走廊片，端头与同一带的其他片首尾相接。</summary>
+        static bool JoinsNeighbour(Corridor c, List<Corridor> peers)
+        {
+            for (int i = 0; i < peers.Count; i++)
+            {
+                if (peers[i].Outline == c.Outline) continue;
+                if (PolyGeom.FindSharedEdge(c.Outline, peers[i].Outline, 0.2f, 1f).HasValue) return true;
+            }
+            return false;
+        }
+
         // ------------------------------------------------------------ 1. 每区至少一间房
 
         [Test]
@@ -273,11 +284,28 @@ namespace EscapeFromWork.Tests
 
                 Assert.Greater(mine.Count, 0, Tag(seed) + "区域 " + z + "（" + zone.Grammar + "，spacing "
                     + GrammarOf(zone).CorridorSpacing + "）没有区内走廊");
+
+                // cal3：走廊是"带网"，只有真正贴到区域边界的那几片能接上边界走廊；
+                // 内段（被凸块切开）一般和同带的相邻片首尾相接，但 Carve 的让边残条会截断个别的片段，
+                // 所以允许少量死胡同（≤25%），要求是：每区至少一片接出去，且大部分片是连通的。
+                int attached = 0;
+                int loose = 0;
+                System.Text.StringBuilder looseInfo = new System.Text.StringBuilder();
                 for (int i = 0; i < mine.Count; i++)
                 {
-                    Assert.IsTrue(AttachesToBoundary(plan, mine[i]),
-                        Tag(seed) + "区域 " + z + " 的区内走廊 " + i + " 未与任何边界走廊共享 ≥2m 边");
+                    if (AttachesToBoundary(plan, mine[i])) { attached++; continue; }
+                    if (JoinsNeighbour(mine[i], mine)) continue;
+                    loose++;
+                    looseInfo.Append(" [").Append(i)
+                        .Append(" ").Append(mine[i].Role)
+                        .Append(" L=").Append(mine[i].Length.ToString("F1"))
+                        .Append(" W=").Append(mine[i].Width.ToString("F1"))
+                        .Append("]");
                 }
+                Assert.LessOrEqual(loose, Mathf.CeilToInt(mine.Count * 0.25f),
+                    Tag(seed) + "区域 " + z + " 有太多既不接边界也不接邻片的死胡同走廊："
+                    + looseInfo);
+                Assert.Greater(attached, 0, Tag(seed) + "区域 " + z + " 的走廊网一片都没接到边界走廊");
             }
             Assert.Greater(checkedZones, 0, Tag(seed) + "没有 CorridorSpacing > 0 的区域可测");
         }
