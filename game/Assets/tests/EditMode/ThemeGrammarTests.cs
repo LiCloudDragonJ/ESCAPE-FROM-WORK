@@ -162,6 +162,8 @@ namespace EscapeFromWork.Tests.EditMode
                 for (int k = 0; k < p.Grammars.Length; k++)
                 {
                     Assert.IsFalse(string.IsNullOrEmpty(p.Grammars[k]), p.Theme + " 语法 id 为空");
+                    Assert.IsTrue(GrammarLibrary.Has(p.Grammars[k]),
+                        p.Theme + " 引用了语法库里没有的语法：" + p.Grammars[k]);
                     for (int m = k + 1; m < p.Grammars.Length; m++)
                     {
                         Assert.AreNotEqual(p.Grammars[k], p.Grammars[m], p.Theme + " 语法 id 重复");
@@ -240,6 +242,78 @@ namespace EscapeFromWork.Tests.EditMode
                 Assert.AreEqual(NewThemes[i], p.Theme);
                 Assert.IsNotEmpty(p.Name);
             }
+        }
+
+        // ---- 区域语法库 -------------------------------------------------------
+
+        [Test]
+        public void GrammarLibrary_HasEightGrammarsInFixedOrder()
+        {
+            string[] expected = { "grid", "cubicle", "gallery", "strip", "span", "hall", "tilt+14", "tilt-9" };
+            Assert.AreEqual(expected.Length, GrammarLibrary.All.Length, "语法库应为 8 套");
+            for (int i = 0; i < expected.Length; i++)
+            {
+                Assert.AreEqual(expected[i], GrammarLibrary.All[i].Id, "第 " + i + " 套语法 id 与顺序不符");
+                Assert.AreEqual(expected[i], GrammarLibrary.Get(expected[i]).Id);
+                Assert.IsTrue(GrammarLibrary.Has(expected[i]));
+            }
+        }
+
+        [Test]
+        public void GrammarLibrary_ParametersAreLegal()
+        {
+            for (int i = 0; i < GrammarLibrary.All.Length; i++)
+            {
+                FloorGrammar g = GrammarLibrary.All[i];
+                Assert.Greater(g.MinRoomArea, 0f, g.Id + " 最小面积应 > 0");
+                Assert.Greater(g.MaxRoomArea, g.MinRoomArea, g.Id + " 最大面积应 > 最小面积");
+                Assert.GreaterOrEqual(g.CorridorSpacing, 0f, g.Id + " 走廊间距不应为负");
+                Assert.Greater(g.CorridorWidth, 0f, g.Id + " 走廊宽度应 > 0");
+                Assert.LessOrEqual(Mathf.Abs(g.YawJitter), 20f * Mathf.Deg2Rad, g.Id + " 朝向抖动超过 ±20°");
+                // span/hall 不出走廊：间距 0 但宽度仍填 2.7 是允许的组合。
+                if (g.CorridorSpacing <= 0f)
+                {
+                    Assert.AreEqual(2.7f, g.CorridorWidth, 1e-4f, g.Id + " 无走廊语法的参考宽度应为 2.7");
+                }
+            }
+        }
+
+        [Test]
+        public void GrammarLibrary_TiltGrammarsKeepTheirSigns()
+        {
+            Assert.AreEqual(14f * Mathf.Deg2Rad, GrammarLibrary.Get("tilt+14").YawJitter, 1e-4f);
+            Assert.AreEqual(-9f * Mathf.Deg2Rad, GrammarLibrary.Get("tilt-9").YawJitter, 1e-4f);
+            Assert.AreEqual(3f * Mathf.Deg2Rad, GrammarLibrary.Get("grid").YawJitter, 1e-4f);
+        }
+
+        [Test]
+        public void GrammarLibrary_EveryGrammarIsReferencedBySomeTheme()
+        {
+            for (int i = 0; i < GrammarLibrary.All.Length; i++)
+            {
+                string id = GrammarLibrary.All[i].Id;
+                bool used = false;
+                for (int t = 0; t < ThemeCatalog.All.Length && !used; t++)
+                {
+                    string[] grammars = ThemeCatalog.All[t].Grammars;
+                    for (int k = 0; k < grammars.Length; k++)
+                    {
+                        if (grammars[k] == id) { used = true; break; }
+                    }
+                }
+                Assert.IsTrue(used, "语法 " + id + " 没有被任何主题引用");
+            }
+        }
+
+        [Test]
+        public void GrammarLibrary_GetUnknownThrowsInsteadOfFallingBack()
+        {
+            Assert.Throws<ArgumentException>(() => GrammarLibrary.Get("nope"));
+            Assert.Throws<ArgumentException>(() => GrammarLibrary.Get(""));
+            Assert.Throws<ArgumentException>(() => GrammarLibrary.Get(null));
+            Assert.IsFalse(GrammarLibrary.Has("nope"));
+            Assert.IsFalse(GrammarLibrary.Has("Grid"), "语法 id 区分大小写");
+            Assert.IsFalse(GrammarLibrary.Has(null));
         }
     }
 }
