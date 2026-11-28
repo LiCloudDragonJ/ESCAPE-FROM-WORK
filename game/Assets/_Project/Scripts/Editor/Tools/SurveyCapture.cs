@@ -54,6 +54,57 @@ namespace EscapeFromWork.EditorTools
             Debug.Log("[Survey] plans written to " + Path());
         }
 
+        /// <summary>
+        /// WP4 预览：区域先行管线（Split → Carve → Fill）的平面图。
+        /// 只为了看"区域+区内走廊+房间"的形状，不代表最终生成结果（还没有门/连通/撤离）。
+        /// </summary>
+        [MenuItem("Escape From Work/Survey/Capture Zone Fill Preview")]
+        public static void CaptureZoneFill()
+        {
+            System.IO.Directory.CreateDirectory(Path());
+            int[] seeds = { 1, 7, 42 };
+            for (int i = 0; i < seeds.Length; i++)
+            {
+                int seed = seeds[i];
+                FloorSpec spec = FloorSpec.Default(seed);
+                FloorPlan plan = FloorGenerator.Generate(spec);
+                // 丢掉旧管线的房间/走廊，只保留外廓/核心筒/楼梯/柱网，再走区域先行管线
+                plan.Rooms.Clear();
+                plan.Corridors.Clear();
+                plan.Landmarks.Clear();
+                plan.Extractions.Clear();
+                plan.ExtractionCandidates.Clear();
+                plan.SpawnZones.Clear();
+                plan.Props.Clear();
+                plan.Signs.Clear();
+
+                RaidThemePlan themes = RaidThemePlan.Draw(seed);
+                spec.RaidThemes = themes;
+                ZonePartition.Split(plan, spec, new System.Random(seed * 4517 + 97), themes);
+                ZoneConnect.Carve(plan, new System.Random(seed * 4517 + 97));
+                // 边界走廊平时只进 ZoneBoundaries（保旧图逐像素不变）；预览要画出来，所以并进 Corridors
+                plan.Corridors.AddRange(plan.ZoneBoundaries);
+                ZoneFill.Fill(plan, spec, new System.Random(seed * 4517 + 97));
+
+                Save(Path() + "plan-" + seed + "-zonefill.png", RenderPlan(plan, 2400, 1920));
+                Save(Path() + "plan-" + seed + "-zonefill-zones.png", RenderZones(plan, 2400, 1920));
+                ZoneFill.ZoneFillStats st = default(ZoneFill.ZoneFillStats);
+                List<ZoneFill.ZoneFillStats> stats = ZoneFill.LastStats;
+                for (int s = 0; s < stats.Count; s++)
+                {
+                    st.Rooms += stats[s].Rooms;
+                    st.Corridors += stats[s].Corridors;
+                    st.CoveredArea += stats[s].CoveredArea;
+                    st.SkippedArea += stats[s].SkippedArea;
+                }
+                Debug.Log(string.Format(
+                    "[SurveyZoneFill] seed={0} zones={1} rooms={2} corridors={3} landmark={4} covered={5:0.0} skipped={6:0.00}",
+                    seed, plan.ZoneRegions.Count, plan.Rooms.Count, plan.Corridors.Count,
+                    plan.Landmarks.Count > 0 ? plan.Landmarks[0].Kind.ToString() : "none",
+                    st.CoveredArea, st.SkippedArea));
+            }
+        }
+
         static string Path()
         {
             return System.IO.Path.GetFullPath(
