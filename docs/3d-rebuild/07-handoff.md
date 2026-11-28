@@ -1,7 +1,7 @@
 # 交接文档：给下一个模型 / 下一个会话
 
 > 目的：这份文档要让人**不读聊天记录也能接手**。如果你只读一页，读 §2 + §7 + §8。
-> 生成时间：2026-11-26（2026-11-27 R9/R10/R11 收尾与 R9 场景出图修复后更新）。仓库 `ESCAPE FROM WORK`，分支 `main`，HEAD = 本会话最新提交（R9 出图修复，工作区干净）。
+> 生成时间：2026-11-26（2026-11-27 R9/R10/R11 收尾、2026-11-28 T3 运行时四层、2026-11-29 规则层 + 对局规则后更新）。仓库 `ESCAPE FROM WORK`，分支 `main`，HEAD = 本会话最新提交（工作区干净）。
 
 ---
 
@@ -28,7 +28,9 @@
 **R6 竖向核对齐已完成（已被 R11 取代）**：「全楼对齐核 + 西/东楼梯」模型已废弃，只保留电梯逐层对齐；楼梯改由 `StairGraphPlan` 逐对相邻层独立生成（`UseCores`/`StairWestRect`/`StairEastRect` 已从 `FloorSpec` 删除）。
 **R7 出生区图距离校验已完成**（2026-11-27）：`FloorValidator` 支持任意格宽（`BuildGrid(plan, cell)` + `Grid.Unit`），出生区按 2m 粗栅格做"最远点贪心"重排，出生区间步行距离 ≥ 本层锚点直径 35%；全量 EditMode **148/148 通过**（R7 那轮 132）。
 **R8 环路校验已完成**（2026-11-27）：`LoopInjector` 量化了环数（实测 49–69，是"房间数/12"下限的 5–6 倍），`Apply` 在达标时零改动，只保留"低于下限时补门"的保险。
-**R9（标识牌）/ R10（体检器接回归）/ R11（竖向连接系统 + 两端撤离）已完成**（2026-11-27）：新增 `Signage.cs`/`SignageRenderer.cs`/`LevelAudit.cs`/`StairGraphPlan.cs`/`ExtractionPlan.cs` 与 4 个新测试文件；EditMode **207/207 全绿**（`game/TestResults/t1-t13-r9-full-fix4-20261127.xml`）。**但运行时仍是单层沙盒**，多楼层装载属 T3。
+**R9（标识牌）/ R10（体检器接回归）/ R11（竖向连接系统 + 两端撤离）已完成**（2026-11-27）：新增 `Signage.cs`/`SignageRenderer.cs`/`LevelAudit.cs`/`StairGraphPlan.cs`/`ExtractionPlan.cs` 与 4 个新测试文件；EditMode **207/207 全绿**（`game/TestResults/t1-t13-r9-full-fix4-20261127.xml`）。运行时多楼层（T3）已于 2026-11-28 打通，见下一条。
+**T3 运行时四层已完成**（2026-11-28）：`TowerRuntime` 把 `RaidPlan` 的 4 层按 4.2m 标高叠放，E/Q 在核心筒切层，NavMesh 按层偏移（`NavMesh.AddNavMeshData(data, Vector3.up*LevelY, identity)`），`TowerTest.unity` + `-towerCapture` 出包验证四层 0.52–0.58s/层、exit 0；详见 [11](11-todo-handover.md) §10.6。
+**规则层与对局规则已完成**（2026-11-29，WP-R1/R2，[14](14-rules-and-run-state.md)）：纯 C# `Rules/`（伤害矩阵、弹道、倒地/救援、`ItemDb`+`GridInventory`、`LootRoller`、`RunState` 对局总装）+ `Gameplay/Raid/RaidSession`（`RaidPlan` → 撤离可用性/可见性、读条、拉闸、电梯卡、结局）、`PlayerVitals`、`UI/RaidHud`；新增 EditMode 57 条、PlayMode 2 条，全量 **553 / 553** 全绿。生成器骨架重构（[13](13-structure-first-spec.md)）正在进行 WP4。
 **M1 美术/分区这批已完成**（2026-11-27 晚，commit `1c8e5a9`）：家具躺平修复（13 个 Z-up FBX 的导入 −90° X 校正被 `BuildPrefab` 清零；改成空根 + `Visual` 子节点保留旋转）、贴墙朝向按真实墙面给 yaw（`PropPlacement.Yaw` + `PropCatalog.Entry.YawOffset`，`PropFacingTests`）、房间按 `FacilityProfile` 铺设施面层（21 套 + 每房地板/1.02m 墙裙，`RoomFinishTests`）、Blender 道具 41 → 82 件（`PropCatalog` 82 prefab / 96 条含别名）；EditMode **220/220 全绿**（`game/TestResults/editmode-20261127-props.xml`）。
 
 ---
@@ -37,10 +39,10 @@
 
 | 项 | 值 |
 |---|---|
-| 仓库根 | `D:/workspace/ESCAPE FROM WORK` |
+| 仓库根 | `F:/Workspace/ESCAPE FROM WORK` |
 | Unity 工程 | `game/`（团结 1.11.1 / 2022.3.62t18） |
-| 引擎 | `D:/workspace/2022.3.62t18/Editor/Tuanjie.exe` |
-| git | 已在 PATH（DSH 自带 winuxcmd 的 `git.exe`，直接 `git status/log/diff` 即可）；提交要显式 `-c user.name=LiCloudDragonJ -c user.email=LiCloudDragonJ@users.noreply.github.com` |
+| 引擎 | `F:/Workspace/UNITY/2022.3.62t18/Editor/Tuanjie.exe` |
+| git | **不在 PATH**：先 `$env:PATH="F:\Tools\git\cmd;$env:PATH"`（或直接 `F:\Tools\git\cmd\git.exe`）；提交要显式 `-c user.name=LiCloudDragonJ -c user.email=LiCloudDragonJ@users.noreply.github.com` |
 | Python | `C:/Users/17613/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe`（numpy 2.3.5 + Pillow 12.3.0，**无** shapely/scipy/matplotlib） |
 | 字体 | `C:/Windows/Fonts/msyh.ttc`、`msyhbd.ttc` |
 
@@ -49,16 +51,16 @@
 **编译检查**（约 20–40s，日志里搜 `error CS`）：
 
 ```
-"D:/workspace/2022.3.62t18/Editor/Tuanjie.exe" -batchmode -quit   -projectPath "D:/workspace/ESCAPE FROM WORK/game"   -logFile "D:/workspace/ESCAPE FROM WORK/game/build.log"
+"F:/Workspace/UNITY/2022.3.62t18/Editor/Tuanjie.exe" -batchmode -quit   -projectPath "F:/Workspace/ESCAPE FROM WORK/game"   -logFile "F:/Workspace/ESCAPE FROM WORK/game/build.log"
 ```
 
-**全量 EditMode 测试**（约 4–5 分钟，**不要加 -quit**）：
+**全量 EditMode 测试**（约 10 分钟，**不要加 -quit**）：
 
 ```
-"D:/workspace/2022.3.62t18/Editor/Tuanjie.exe" -batchmode   -projectPath "D:/workspace/ESCAPE FROM WORK/game"   -runTests -testPlatform EditMode   -testResults "D:/workspace/ESCAPE FROM WORK/game/test-results.xml"   -logFile "D:/workspace/ESCAPE FROM WORK/game/test.log"
+"F:/Workspace/UNITY/2022.3.62t18/Editor/Tuanjie.exe" -batchmode   -projectPath "F:/Workspace/ESCAPE FROM WORK/game"   -runTests -testPlatform EditMode   -testResults "F:/Workspace/ESCAPE FROM WORK/game/test-results.xml"   -logFile "F:/Workspace/ESCAPE FROM WORK/game/test.log"
 ```
 
-`Tuanjie.exe` 起的一批处理会在 1–2s 内把控制权还给 shell，编辑器仍在跑：必须等到 `Get-Process Tuanjie` 为空，再从 `test-results.xml` 里读 `//test-case[@result='Failed']`。
+`Tuanjie.exe` 起的一批处理会在 1–2s 内把控制权还给 shell，编辑器仍在跑：必须等到 `Get-Process Tuanjie` 为空，再从 `test-results.xml` 里读 `//test-case[@result='Failed']`。用 `Start-Process` 起时参数要拼成**一整条带引号的字符串**（`-ArgumentList $arg`），别传数组——含空格的路径会被拆开，日志报 `Couldn't set project path to: ...F:/Workspace/ESCAPE`。启动阶段可能被 licensing 卡 5–6 分钟（日志冻结、CPU 仍涨），别当卡死。
 
 单类测试把 `-testPlatform EditMode` 后面换成 `-testFilter "EscapeFromWork.Tests.FloorEnvelopeTests"`。
 
@@ -72,7 +74,7 @@
 **2D 平面原型**（约 15–25s）：
 
 ```
-cd "D:/workspace/ESCAPE FROM WORK/tools/plan-proto"
+cd "F:/Workspace/ESCAPE FROM WORK/tools/plan-proto"
 "<python>" plan_proto.py --out ./out        # -> out/plan-proto-*.png, out/large/*.png
 "<python>" audit_floors.py                  # 体检：房间/门/视线/环
 "<python>" design_sketches.py               # -> out/design-sketches.png（四格规则示意）
@@ -114,13 +116,36 @@ cd "D:/workspace/ESCAPE FROM WORK/tools/plan-proto"
 | `LevelGen/StairGraphPlan.cs` | 338 | **R11 竖向连接**：6 条独立单层楼梯（2 per pair）、16 个楼梯口（4/层，F1/F4 边界封死口补足）、电梯逐层对齐 |
 | `LevelGen/ExtractionPlan.cs` | 413 | **R11 两端撤离**：每层 2 点共 8 点、每端 4 点不通用、2 个闸点房（F2/F3）、电梯交通卡、最后 3 分钟关 1 个免费点 |
 
+**生成器骨架重构（2026-11-28/29，[13](13-structure-first-spec.md)，仍在 WP4）**
+
+| 文件 | 职责 |
+|---|---|
+| `LevelGen/ZonePartition.cs` | 楼层分区：凸块集合、矩形让边、假邻接校验 |
+| `LevelGen/ZoneConnect.cs` | 区域连接：边界走廊、过渡带（12–24m × 8–14m） |
+| `LevelGen/ZoneFill.cs` | 区域内填充：区内走廊成网、地标大厅、叶子房间、房间三档尺度 |
+| `LevelGen/PolyGeom.cs` | 多边形工具：轮廓最大内切圆直径 `InscribedWidth`（房间形状判据） |
+| `LevelGen/CorridorSlicer.cs` | 区域走廊切段：28m 站位、门斗、偏侧横墙门 |
+| `LevelGen/RoomDoorPolicy.cs` / `PolyDoorPolicy.cs` | 门数规则（R1）与多边形门策略（4c） |
+| `LevelGen/PolyWallBuilder.cs` | 多边形墙体白盒（4e） |
+| `LevelGen/ZonePlanBuilder.cs` | 从分区结果组 `FloorPlan` |
+| `LevelGen/GrammarLibrary.cs` | 区域/主题语法库（数据表，未全部接入生成） |
+| `Editor/Tools/ZoneAxonRender.cs` | 区域轴向/门位预览出图（`plan-N-doors.png` 等） |
+
+> 行数会随 13 号那条线变化，上两表的行数是 2026-11-27 口径；以 `wc -l` 现值为准。
+
 ### 4.2 玩法 / UI
 
 | 文件 | 行数 | 职责 |
 |---|---|---|
-| `Gameplay/Player/FirstPersonController.cs` | 292 | 第一人称移动/跳跃/蹲 |
+| `Gameplay/Player/FirstPersonController.cs` | 292 | 第一人称移动/跳跃/蹲（`AllowJump` 给对局规则做门禁） |
 | `Gameplay/Player/PlayerMath.cs` | 55 | 纯函数（有单测） |
-| `Gameplay/Weapons/HitscanWeapon.cs` + `ImpactFx.cs` | 132 | 命中扫描与弹着点 |
+| `Gameplay/Player/PlayerVitals.cs` | 61 | 把 `VitalsModel` 接到控制器：倒地/死亡时缩移速、禁跳、`CanShoot` |
+| `Gameplay/TowerRuntime.cs` | 250 | 四层运行时：`RaidPlan` 叠放、E/Q 切层、按层 NavMesh、`-towerCapture` |
+| `Gameplay/Raid/RaidSession.cs` | 260 | 对局接线：`RaidPlan` → 撤离点/闸 → `RunState`；调试键 K/H/G/R；撤离线/闸交互点由它生成 |
+| `Gameplay/Raid/ExtractionChannel.cs` / `GateSwitch.cs` | 149 | 撤离读条区（距离判定 1.75m）与闸交互（E） |
+| `Scripts/Rules/*`（10 文件） | 2,218 | **纯 C# 规则层**（`noEngineReferences`）：`DamageModel`/`Ballistics`/`VitalsModel`/`ItemDb`+`GridInventory`/`LootTuning`+`LootRoller`/`RunState` |
+| `UI/RaidHud.cs` | 210 | 对局 HUD：时钟/阶段/生命/护甲/读条/事件/结局（OnGUI） |
+| `Gameplay/Weapons/HitscanWeapon.cs` + `ImpactFx.cs` | 132 | 命中扫描与弹着点（受 `PlayerVitals.CanShoot` 门禁） |
 | `UI/MapHud.cs` | 476 | 雾图 / 小地图 / 撤离点常显（对应 00-decisions §10） |
 | `UI/PlayTestControls.cs` | 149 | 试玩开关 |
 | `Gameplay/PerfHud.cs` | 44 | 帧率/统计 |
@@ -139,8 +164,8 @@ cd "D:/workspace/ESCAPE FROM WORK/tools/plan-proto"
 
 ### 4.4 测试（`game/Assets/tests/`）
 
-EditMode **27 个文件**：`FloorGeneratorTests`、`FloorGeneratorBatchTests`（多种子批量）、`FloorEnvelopeTests`、`FloorCoverageTests`、`WallLayoutTests`、`ExtractionSpreadTests`、`ChunkStreamingTests`、`CoverPropsTests`、`SightlineTests`（R2）、`RoomScaleTests`（R3）、`FacilityTests`（R4）、`SlicePlannerTests`（R5/R11）、`VerticalLinkPlanTests`（R6/R11）、`SpawnSpacingTests`（R7）、`LoopInjectorTests`（R8）、`MapFogTests`、`MeshWindingTests`、`ShellColliderTests`、`PlayerMathTests`、`PlayerFeelTests`、`SingleDoorTests`、`LevelAuditTests`（R10）、`SignageTests`（R9）、`StairGraphPlanTests`、`ExtractionPlanTests`（R11）、`PropFacingTests`、`RoomFinishTests`；PlayMode：`WhiteboxSmokeTests`。
-**合计 EditMode 220 项，全绿**（2026-11-27 晚道具/面层后实测：`game/TestResults/editmode-20261127-props.xml`，纯测试约 9 分 57 秒；上一基线 208 见 `editmode-20261127-signage.xml`，207 见 `t1-t13-r9-full-fix4-20261127.xml`；历史上：148（R8 后）→ 132 → 129 → 124 → 113 → 109 → 103）。改生成器任何规则前先跑一遍全量当基线。
+EditMode 现在 **49 个文件（43 + `Rules/` 6）/ 553 项**（2026-11-29 实测 `game/TestResults/wp4c.xml`）：生成器回归（`FloorGeneratorTests`、`FloorGeneratorBatchTests`、`FloorEnvelopeTests`、`FloorCoverageTests`、`WallLayoutTests`、`ExtractionSpreadTests`、`ChunkStreamingTests`、`CoverPropsTests`、`SightlineTests`、`RoomScaleTests`、`FacilityTests`、`SlicePlannerTests`、`SpawnSpacingTests`、`LoopInjectorTests`、`MapFogTests`、`MeshWindingTests`、`ShellColliderTests`、`SingleDoorTests`、`LevelAuditTests`、`SignageTests`、`StairGraphPlanTests`、`ExtractionPlanTests`、`PropFacingTests`、`RoomFinishTests`、`TowerPlanTests`，以及 2026-11-28/29 的区域重构测试 `AuditRegressionTests`、`PolyGeomTests`、`ZonePartitionTests`、`ZoneConnectTests`、`ZoneFillTests`、`ZoneFillRoomScaleTests`、`ZoneFillCorridorNetworkTests`、`CorridorSlicerTests`、`PolyVoidTests`、`PolyWallBuilderTests`、`ZoneDoorTests`、`ZonePlanBuilderTests`）、玩法/规则（`PlayerMathTests`、`PlayerFeelTests`，以及 `Rules/` 下 `DamageModelTests` 7、`BallisticsTests` 4、`VitalsModelTests` 7、`GridInventoryTests` 10、`LootRollerTests` 5、`RunStateTests` 24 = 57 条）；PlayMode 4 条：`WhiteboxSmokeTests` 2 + `RaidSessionSmokeTests` 2。
+**改生成器任何规则前先跑一遍全量当基线**；batchmode 启动可能被 licensing 卡 5–6 分钟，等 `Tuanjie` 进程退出再读 XML。历史基线：207（R9/R10/R11）→ 220（M1 美术）→ 418（2026-11-28 WP4 前）→ 475（规则层 R1）→ 553（2026-11-29）。
 
 ---
 
@@ -150,6 +175,8 @@ EditMode **27 个文件**：`FloorGeneratorTests`、`FloorGeneratorBatchTests`�
 - **M1 单层白盒**：程序生成 200×160 单层（房间 100–130、走廊、门、道具 900+、撤离 5、出生区 4–6）；外廓多边形化（四角 45° 截角 + 北侧缺口 + 房间按外廓裁剪）；墙/地/顶按多边形出；分块流式加载；雾图；离开（撤离）点的自适应阈值；出生区/撤离设施保证在外廓内。
 - **R1 门数规则**（`RoomDoorPolicy.cs`，commit `0bd87f1`）：栅格连通修补后统一规整房门——普通房 ≥2 门且不同墙、≥100㎡ 目标 3 门、>400㎡ 大厅长边两端各 1 门；门洞边缘距最近墙角 0.15–0.50m / 0.90–1.20m；对墙门切向错位 ≥1.10m；≤3m 缺口用 1.4m 短喉道 / 绕行前厅补第二道门。
 - **R2 走廊断点**（`CorridorBreaks.cs` + `SightlineAudit.cs`）：主廊 28m 站距切 Normal/门斗，门斗双门错位 + 服务廊侧门；实测最长直线视线 30.4–38.0m、服务廊净宽 1.9m、每层开口 197–249 处。
+- **T3 运行时四层**（`TowerRuntime`，2026-11-28）：4 层 × 4.2m 叠放、E/Q 切层、按层 NavMesh、`TowerTest` 场景与出包 `-towerCapture`（四层 0.52–0.58s/层）。
+- **规则层与对局规则**（`Rules/` + `Gameplay/Raid/`，2026-11-29）：伤害矩阵/弹道/倒地救援/10×6 背包与负重/容器掉落/`RunState`（阶段、撤离可用性与可见性、读条、拉闸、电梯卡、灭队、零分配 Tick）；`RaidSession` 把 `RaidPlan` 接到场景与 HUD；57 条 EditMode + 2 条 PlayMode 钉住。
 - **2D 平面原型**（`tools/plan-proto`，Python）：验证了"结构动作传播 + 分区空间语法"，八套空间语法库、A/B 两组对照图、体检器 `audit_floors.py`、规则示意图 `design_sketches.py`。
 - **三份一手调研 + 复核清单**：`docs/research/`。
 
@@ -214,7 +241,7 @@ R4 已完成，落地方式（改过的东西，别再重复设计）：
 - `AddRoomProps`：每房 `count = clamp(round(area/24), 2, 14)`，贴墙摆放，校验不压门（1.5m）、不压核心筒/楼梯/墙垛、互不重叠；**道具尺寸来自 `PropsOf(facility)`，名字与 PropCatalog 键一致**。
 - `AddHallBreaks`：长边 >24m 且短边 ≥8m 的大厅，沿长轴每 8m 一道 0.4m 厚墙垛（交替两侧伸出，`stub = min(短边*0.55, 6.5)`），打断"30m 房间 + 28m 走廊 = 58m"的直线；登记 `FloorPlan.HallBreaks`，墙体生成与视线审计共用同一份数据。
 - `AddDoorScreens`：全层收集门（room.Door + ExtraDoors + LoopDoors），找"相对边 + 切向差 ≤0.9m"的门对，在房间中点立 0.4m 厚墙屏（跨度、留边见代码）。seed 2 原来 52.4m 的"三间房上下叠、门都在一条线上"就是这样消掉的（修后 33.8m）。
-- 道具管线：`tools/blender/gen_props.py`（纯 bpy，41 个道具，全部 ≤1500 tris）+ `Editor/Tools/PropPipeline.cs`（FBX → prefab：pivot 底心、1unit=1m、单 BoxCollider、static batching；写 `PropCatalog`）。材质走 `M_Prop_<slot>` 扁平材质（盒子 UV 上没有法线贴图，用 PBR 槽会拉成瓦楞纸）。
+- 道具管线：`tools/blender/gen_props.py`（纯 bpy，82 个道具，全部 ≤1500 tris）+ `Editor/Tools/PropPipeline.cs`（FBX → prefab：pivot 底心、1unit=1m、单 BoxCollider、static batching；写 `PropCatalog`）。材质走 `M_Prop_<slot>` 扁平材质（盒子 UV 上没有法线贴图，用 PBR 槽会拉成瓦楞纸）。
 - 实测：设施分布每层 10–12 种、3 个主题；办公占比 28–39%；大设施中位 216–365㎡ vs 小设施 35㎡；seed 1 的 1191 件道具里 1068 件（89.6%）命中真模型。
 
 R5 / R6 已完成，落地方式：
@@ -269,13 +296,15 @@ R8 已完成，落地方式（结论与 R8 计划里写的不一样，按实测�
 ## 10. 已知未完成 / 已知缺陷
 
 - **M1-B/C**：60fps 与灯池实测需要高性能机（i5-13400 那台无独显做不了；9800X3D / RTX 4070 Ti SUPER / 32GB 那台可直接做）。
-- **M1-D**：`PropCatalog` 已填 41 个 Blender 模型 / 55 条别名，seed 1 命中率 89.6%；仍有零星灰盒（无模型的别名）。
+- **M1-D**：`PropCatalog` 已填 82 个 Blender 模型 / 96 条含别名（2026-11-27 晚从 41 件扩到 82 件）；seed 1 的命中率待重测，仍有零星灰盒（无模型的别名）。
+- **M3 玩法面未接**：规则层（`Rules/`）与对局接线（`RaidSession`）已就绪，但**搜刮容器与交互、背包 UI、仓库/存档/死亡结算**还没做（T15–T17）；撤离读条没有音效与动画；倒地/禁跳/禁射只由冒烟测试覆盖，没有真人手感结论。
+- **MapHud 仍是旧规则**：只有单层 `MapFog` + `MapRaster`，`DrawExtractions` 无条件画全部撤离点；02 §5.5 的楼层条 / 拉闸房常显 / 拉闸后才揭示一条都没实现（T4；`RunState.Visibility` 已算好）。
 - **M1-E**：分块 LOD 与"每块 NavMesh"未做。
 - **多边形化第 3–4 步**：导航栅格 / 小地图 / 分块仍按房间矩形；斜墙隔断 + L 形合并未做。
 - **R1–R11 已完成**（2026-11-27 收尾轮，EditMode 207/207）：门数规则、走廊断点（最长视线 30–38m）、房间尺度（中位 100–123㎡、<56㎡ 7.0%）、设施语法库（18 类 × 7 主题）、垂直切片（固定 4 层 / 30–33k㎡ / F1F4 21–22%、F2F3 26–28%）、出生区图距离散布（≥35% 直径）、环数校验（49–69）、**体检器接回归**（走廊 30m / 侧出口 / 死路 / 房间挂接 / 切片视线）、**标识牌生成**（五类牌 + 动态楼层房号 + 真实疏散图）、**竖向连接 + 两端撤离**（6 条单层楼梯 / 16 楼梯口 / 8 撤离点 / 2 闸点房 / 电梯卡 / 最后 3 分钟关点）。
 - **R9 证据**：`game/TestResults/r9-signage.png`（1400×700）测试出图可读；**2026-11-27 已在本机跑通场景内出图**——`docs/3d-rebuild/screenshots/m1-floor3d-signage.png`（1920×1080）里疏散图与房号牌都贴在墙上、可辨认。修图过程中发现并修复了一个真 bug：标识原来按 **房间 rect 边**偏移，而墙是砌在 **rect 经 WallInset 外扩后的墙线**上，两者差 0.2m，牌整块埋进墙里看不见。现在 `SignageGenerator.PlaceOnRect/TrySide` 带 `wallInset` 参数（rooms 传 `plan.Spec.WallInset`，stairs/core 传 0），按墙心线 + 半墙厚 + 2cm 缝隙挂；回归用 `SignageTests.EverySign_HangsClearAndCloseToItsWall` 钉住（不得埋墙、也不得离墙漂移）。
 - **R10/R11 口径说明**：免费撤离点的「对方出生区 80m」按**可步行距离**计算（200m 长条楼层上欧氏 80m 对四个出生区无解），且仍要求几何不可通视；`ReseatSpawnZones` 把 F1/F4 出生区收回开放带两端。
-- **美术资源**：31 套 PBR（原 7 + 两批 24）、35 张标识牌、35 个 HUD 图标、15 张贴花、41 个 Blender 道具、5 张菜单图；`MaterialArtLibrary` 只接了 10 个槽位，**per-room 材质槽还没做**（设施已有 `FloorMaterial/WallMaterial` 数据，但没有落到几何上）。
+- **美术资源**：31 套 PBR（原 7 + 两批 24）、35 张标识牌、35 个 HUD 图标、15 张贴花、82 个 Blender 道具、5 张菜单图；`MaterialArtLibrary` 只接了 10 个槽位，**per-room 材质槽还没做**（设施已有 `FloorMaterial/WallMaterial` 数据，但没有落到几何上）。
 - **视觉待打磨**（用户试玩后会提）：墙面竖向拉丝/噪点（WorldUv + 高频法线）、整体偏暗（环境光 0.42、无后处理）、道具仍是低模扁平材质、无 LOD1。
 - **设计已定稿**（2026-11-27 三轮共 29 项，06 §8.1 / §8.2 / §8.4）：不设楼层总数、每局**固定 4 层**、30 分钟、**最多 16 人 = 4–6 队（含 AI 队）× 每队 1–4 人、真人 ≥8 开局**、取消深度=难度、TTK 护甲 × 子弹、封死只做施工围挡+封锁带、AI ≤4、允许单/双排、楼层号取真实随机号、Boss **每局 20% 刷 F2/F3**、**两端出生对端撤离**、**每对相邻层 2 条单层楼梯 + 中心电梯**、U 形价值、标识按局程序化且无迷雾、死胡同 ≤8%。
 - **剩余待定**（06 §8.3）：经济数值与物价曲线、首发武器清单（3 把 / 13 把）、AI 难度分档、美术自建 vs 采购、200×160 最终确认、Boss 战斗形式/掉落/广播、TTK 具体数值。Boss 出现概率已定：每局 20% 一次、刷 F2 或 F3。
@@ -300,7 +329,7 @@ R8 已完成，落地方式（结论与 R8 计划里写的不一样，按实测�
 | `game/Assets/_Project/Art/Signage/` | 35 张标识牌（出口 / 楼层 40F–50F / 疏散图 / 电梯面板与厅牌 / 导向 / 门牌 5001–5012） | 512²–1024×512 RGBA，圆角透明边 | `Art/Signage/generate_signage.py` | 同目录 `README.md` + `_contact_sheet.png` |
 | `game/Assets/_Project/Art/UI/` | 35 个 UI：5 准星（512²）、20 图标（256²）、10 地图标记 + 4 罗盘（256²/128²） | 纯白 #FFFFFF + 透明底，方便着色 | `Art/UI/generate_ui_icons.py` | 同目录 `README.md` + `_contact_sheet.png` |
 | `game/Assets/_Project/Art/Decals/` | 15 张贴花（弹孔 / 渗水 / 霉斑 / 裂纹 / 漆皮 / 擦痕 / 咖啡圈 / 泥痕 / 锈水 / 油渍 / 污渍 / 烟熏 / 流挂） | 512² RGBA，alpha 形状程序化 | `tools/art/gen_decals.py` | 同目录 `README.md` + `_contact_sheet.png` |
-| `game/Assets/_Project/Art/Props/` | **41 个 Blender 参数化道具**（柜/桌/椅/货架/机柜/储罐/病床/泵/冷风机/隔断…） | FBX + JSON，1unit=1m、pivot 底心、≤1500 tris | `tools/blender/gen_props.py` | `docs/3d-rebuild/10-art-pipeline.md` |
+| `game/Assets/_Project/Art/Props/` | **82 个 Blender 参数化道具**（柜/桌/椅/货架/机柜/储罐/病床/泵/冷风机/隔断…） | FBX + JSON，1unit=1m、pivot 底心、≤1500 tris | `tools/blender/gen_props.py` | `docs/3d-rebuild/10-art-pipeline.md` |
 | `game/Assets/_Project/Art/Menu/` | 5 张菜单图（主菜单/加载/阵亡/两版 Logo） | 1920×1080 / 1600×600 | `tools/art/gen_menu.py` | 同目录 `README.md` |
 | `tools/img2mesh/` | TripoSR 本地图生 3D 管线（跑通，2.3GB 显存 / ≈8s 一件 / 减到 1500 面） | 样例 `out/chair/*.fbx`、`out/plant/*.fbx` | `tools/img2mesh/run_tsr.py` | `docs/3d-rebuild/10-art-pipeline.md` |
 
@@ -312,10 +341,13 @@ R8 已完成，落地方式（结论与 R8 计划里写的不一样，按实测�
 
 ## 13. 一句话交接
 
-**单层生成器 R1–R11 全部完成**：外廓多边形化；门数规则；走廊 28m 站 + 门斗 + 并行服务廊（最长直线视线 30–38m）；面积按真实轮廓 + 房间用途（中位 100–123㎡）；设施语法库（18 类 × 7 主题 + 41 个 Blender 道具）；**固定 4 层、30–33k㎡、F1/F4 21–22%、F2/F3 26–28%**；**6 条独立单层楼梯 + 逐层电梯 + 每层 4 楼梯口**；**每层 2 撤离点共 8 点、每端 4 点不通用 + 2 闸点房 + 电梯卡 + 最后 3 分钟关点**；**五类标识牌 + 动态楼层房号 + 真实疏散图（YOU ARE HERE）**；**体检器进回归**（走廊 30m / 侧出口 / 死路 / 房间挂接 / 环数 / 切片视线）。EditMode **207/207 全绿**（`t1-t13-r9-full-fix4-20261127.xml`），已提交 `a9d20d5`。
-接下来是运行时侧：T3（多楼层装载 + 楼层切换 + 楼梯可走）→ T4（MapHud 楼层条 / 拉闸房可见性 / 本端撤离点门控）→ T5（per-room 材质槽）；同时按用户试玩反馈打磨视觉（墙面拉丝/偏暗/道具材质）。
+**单层生成器 R1–R11 全部完成**：外廓多边形化；门数规则；走廊 28m 站 + 门斗 + 并行服务廊（最长直线视线 30–38m）；面积按真实轮廓 + 房间用途（中位 100–123㎡）；设施语法库（18 类 × 7 主题 + 82 个 Blender 道具）；**固定 4 层、30–33k㎡、F1/F4 21–22%、F2/F3 26–28%**；**6 条独立单层楼梯 + 逐层电梯 + 每层 4 楼梯口**；**每层 2 撤离点共 8 点、每端 4 点不通用 + 2 闸点房 + 电梯卡 + 最后 3 分钟关点**；**五类标识牌 + 动态楼层房号 + 真实疏散图（YOU ARE HERE）**；**体检器进回归**（走廊 30m / 侧出口 / 死路 / 房间挂接 / 环数 / 切片视线）。EditMode 当时 **207/207 全绿**（`t1-t13-r9-full-fix4-20261127.xml`），已提交 `a9d20d5`。
+
+**2026-11-28/29 之后**：T3 运行时四层已打通（`TowerRuntime`），规则层与对局规则已成篇（`Rules/` + `Gameplay/Raid/`，57 条 EditMode + 2 条 PlayMode），生成器骨架重构（区域先行 / 非轴对齐）正在 WP4；当前全量 EditMode **553 项**（`game/TestResults/wp4c.xml`，552 通过 1 跳过），PlayMode 4 项。
+
+接下来是玩法面与表现：**T4**（MapHud 楼层条 / 拉闸房可见性 / 本端撤离点门控）→ **T15**（搜刮容器与交互）→ **T16**（背包 UI）→ **T17**（仓库/存档/死亡结算）→ T5（per-room 材质槽）；同时按用户试玩反馈打磨视觉（墙面拉丝/偏暗/道具材质）。
 
 **地图/撤离可见性规则（2026-11-26 用户确认）记在 `02-level-design.md` §5.5**：小地图只画当前层；楼层条只标"哪层还有可用撤离点"；拉闸房没有迷雾、永久可见；进层只显示"本层 N 个可用撤离点"，**进入拉闸房之后**才标出被激活的具体撤离点（图标 + 位置 + 类型），拉闸全楼广播。`MapHud.cs` 目前只有 `MapFog` + 单层 `MapRaster`，楼层条 / 拉闸房可见性 / 撤离点门控都还没做。
 
-**接下来做什么**：见 [11-todo-handover.md](11-todo-handover.md)（T1–T13 状态表；R10/R9/R11 已完成，剩运行时多楼层 T3、MapHud T4、材质槽 T5、性能/LOD/多边形化，以及三轮 29 项拍板记录与剩余待定 06 §8.3）。
+**接下来做什么**：见 [11-todo-handover.md](11-todo-handover.md)（T1–T17 状态表：T3 已完成、规则层已成篇；待办 T4 MapHud、T15 搜刮容器、T16 背包 UI、T17 仓库/存档、T5 材质槽、T7 性能、T9/T10 分块与多边形化，以及三轮 29 项拍板记录与剩余待定 06 §8.3）。
 

@@ -1,19 +1,19 @@
-# 11. 交接待办清单（2026-11-27 由 lead 整理）
+# 11. 交接待办清单（2026-11-27 由 lead 整理，2026-11-29 T3/规则层收口后更新）
 
 > 用途：给下一个接手的人/模型一份**待办总表**。仓库现状、已完成项、血泪教训、资源清单见 [07-handoff.md](07-handoff.md)；本文件只回答：**接下来做什么、卡在哪、怎么验收**。
 >
-> 状态快照：`main` 含 2026-11-27 的三笔与 2026-11-28 的 T3/共享墙/出包这批（HEAD 见 `git log -1`）；EditMode 基线见 §10.1（2026-11-28 复跑，含 `TowerPlanTests` 5 条）。 2026-11-27 三轮共 29 项对局结构已拍板（06 §8.1 / §8.2 / §8.4）。
+> 状态快照：`main` 含 2026-11-27 的三笔、2026-11-28 的 T3/共享墙/出包这批，以及 2026-11-29 的规则层与生成器 WP4 这批（HEAD 见 `git log -1`）；EditMode 基线见 §10.1（2026-11-29 全量 553 项）。 2026-11-27 三轮共 29 项对局结构已拍板（06 §8.1 / §8.2 / §8.4）。
 
 ---
 
 ## 0. 一分钟结论
 
-- 生成器主线 **R1–R11 全部完成**（R9/R10/R11 于 2026-11-27 收尾并提交 `a9d20d5`）；M1 只剩 **60fps/灯池实测（需高性能机）、灰盒补齐、分块 LOD+每块 NavMesh、多边形化第 3–4 步**；运行时侧 **T3 多楼层已于 2026-11-28 打通**（`TowerRuntime` 四层叠放 + 出包 `-towerCapture` 验证，见 §10.6）。
-- **不依赖拍板、现在就能做**：T3（运行时多楼层）→ T4（MapHud 规则）→ T5（材质槽接渲染）→ T9/T10/T12。R10/T13/R9（T1/T13/T2）、文档冲突（T6）与三轮拍板写回（T11）已于 2026-11-27 完成。
+- **2026-11-29 更新**：M1 主线收口——生成器 R1–R11、**T3 运行时四层**（`TowerRuntime`，见 §10.6）、**规则层与对局规则**（`Rules/` + `Raid/RaidSession`，WP-R1/R2，见 §10.7 与 [14](14-rules-and-run-state.md)）都已完成；全量 EditMode **553** / PlayMode **4** 全绿。生成器骨架重构（[13](13-structure-first-spec.md)）在 WP4，仍在动，动它就别同时改玩法与文档里的生成器口径。
+- M1 仍剩的是**性能与美术收尾**，不挡玩法：60fps/灯池实测（T7，本机 9800X3D + 4070TiS 可直接跑）、灰盒道具补齐（T8）、分块 LOD + 每块 NavMesh（T9）、多边形化第 3–4 步（T10）、材质槽接渲染（T5）。
+- **现在最值钱的是 M3 的玩法面**：T4（MapHud 按 02 §5.5 揭示规则）、T15（搜刮容器与交互）、T16（背包 UI 接 `GridInventory`）、T17（存档 / 仓库 / 死亡结算）。规则层已经把可调参数、可用性/可见性和结算口径都定好了，接 UI 与场景即可。
 - **2026-11-27 已定稿**（06 §8.1 结构 5 项 + §8.2 细节 9 项 + §8.4 第三轮 15 项 = 三轮 29 项）：不设楼层总数、**每局固定 4 层**、单局 30 分钟、**最多 16 人 = 4–6 队（含 AI 队）× 每队 1–4 人、真人 ≥8 开局**、**两端出生对端撤离**、**每对相邻层 2 条单层楼梯 + 中心电梯**、取消深度=难度、TTK 按护甲 × 子弹、封死只做围挡+封锁带、AI ≤4、允许单/双排、楼层号取真实随机号、Boss 每层 20%、价值梯度保留（只影响价值场）、同 buildingSeed 跨局复用同楼、死胡同 ≤8%、撤离点按 02 §5.5 揭示。**剩余待定**（06 §8.3）：经济数值、首发武器清单、AI 难度分档、美术采购、200×160 确认、Boss 战斗形式/掉落、TTK 数值。
-- **两个隐藏缺口**（文档没写进 R9/R10，但会卡住后续）：
-  1. **运行时仍是单层沙盒**：`SlicePlanner`/`RaidPlan`/`VerticalLinkPlan` 目前只被测试使用，`FloorRuntime`/`FloorStreamingRuntime` 一次只建一层（`FloorStreamingRuntime.Initialize(int seed,...)`）。多楼层装载、竖向通路（楼梯/电梯/楼板开洞）、切层是 M1 收尾到 M2 之间必须补的。
-  2. **`MapHud` 只有单层 `MapFog`+`MapRaster`**，且 `DrawExtractions` 无条件画全部撤离点——这是旧规则；02 §5.5 的新规则（楼层条 / 拉闸房永久可见 / 拉闸后才揭示撤离点）一条都没实现。
+- **还剩下的一个隐藏缺口**：**`MapHud` 只有单层 `MapFog`+`MapRaster`**，且 `DrawExtractions` 无条件画全部撤离点——这是旧规则；02 §5.5 的新规则（楼层条 / 拉闸房永久可见 / 拉闸后才揭示撤离点）一条都没实现。`RunState.Visibility` 已经算好，T4 只需把它接到 HUD 与迷雾上（注意 `FloorPlan`/`FloorTypes.cs` 是 13 号那条线的热文件，动之前先看它有没有在改）。
+
 
 ---
 
@@ -23,7 +23,7 @@
 |---|---|---|---|---|---|---|
 | T1 | **R10 体检器接回归**：把 06 §10 指标变成 EditMode 测试 | 无 | 否 | 新 `LevelGen/LevelAudit.cs` + `tests/EditMode/LevelAuditTests.cs` | ✅ **2026-11-27 已完成**：`LevelAudit.cs` + `LevelAuditTests.cs`；走廊 30m / 侧出口 / 死路 / 房间挂接 / 环数 / 切片视线全部进全量回归 | 已完 |
 | T2 | **R9 标识牌**：`SignageGenerator` + 场景渲染 | 无（素材已就绪） | 否 | 新 `LevelGen/Signage.cs`（或 `SignageGenerator.cs`）+ `FloorPlan.Signs` + 渲染层 | ✅ **2026-11-27 已完成**：`Signage.cs` + `SignageRenderer.cs` + `Resources/Signage/`；每层 ≥1 处 YOU ARE HERE，测试出图 `game/TestResults/r9-signage.png` 可读；**同日晚 `M1FloorScene.Capture` 出场景内图 `docs/3d-rebuild/screenshots/m1-floor3d-signage.png` 可读**（修掉了"牌按 rect 边偏移、被 0.4m 墙心线覆盖"的埋牌 bug） | 已完 |
-| T3 | **运行时多楼层**：`RaidPlan` 进运行时，竖向核与切层 | T1（护栏） | 否 | `FloorRuntime`/`FloorStreamingRuntime` + 新的楼层管理 | 固定 4 层同场景按真实标高叠放；2 条单层楼梯 + 中心电梯可跨层；切层后小地图换图 | 🟡 **2026-11-28 运行时打通**：`TowerRuntime`（4 层 × 4.2m、NavMesh 按层偏移、E/Q 切层）+ `TowerSetup`/`TowerCapture`/`TowerPlanTests`（5/5）；出包 `Builds/Windows/EFW_Tower.exe -towerCapture` 四层建造 0.52–0.58s/层、自动截图后正常退出；剖视图 `tower-f1..f4.png` + `tower-stack.png`；剩电梯门洞、小地图换图（T4） | 3–5 天（🟡 骨架完成） |
+| T3 | **运行时多楼层**：`RaidPlan` 进运行时，竖向核与切层 | T1（护栏） | 否 | `FloorRuntime`/`FloorStreamingRuntime` + 新的楼层管理 | 固定 4 层同场景按真实标高叠放；2 条单层楼梯 + 中心电梯可跨层；切层后小地图换图 | 🟡 **2026-11-28 运行时打通** → ✅ **2026-11-29 对局接入**：`TowerRuntime`（4 层 × 4.2m、NavMesh 按层偏移、E/Q 切层）+ `TowerSetup`/`TowerCapture`/`TowerPlanTests`（5/5）；出包 `Builds/Windows/EFW_Tower.exe -towerCapture` 四层建造 0.52–0.58s/层、自动截图后正常退出；剖视图 `tower-f1..f4.png` + `tower-stack.png`；`Initialize` 末尾自动挂 `RaidSession`（非 capture 模式） | 3–5 天（已完成） |
 | T4 | **MapHud 按 02 §5.5 改**：楼层条 / 拉闸房 / 撤离点门控 | T3（楼层数据） | 否 | `UI/MapHud.cs` + `FloorPlan` 数据补齐 | 进层只给本端可用数量；远层免费点到层自动标出、近层拉闸后标出并全楼广播；对端免费点不显示、对端拉闸点显示不可用；楼梯/电梯无迷雾 | 1–2 天 |
 | T5 | **材质槽接渲染**：主题材质 + 9 套未接材质 + per-room | T1 | 否 | `FloorMaterials` 扩槽 + `FloorChunkGeometry`/`FloorChunkManifest` 分槽 | 09 §5 MaterialSlotCoverage ≥14/19；机房/冷库/医疗一眼可辨 | 2–3 天（🟡 2026-11-27 部分完成：21 套设施面层 + 每房间地板/墙裙已接，见 §10.4；剩 19 槽覆盖清单核对与机房/冷库/医疗出图验收） |
 | T6 | **文档冲突修正**（只改文档） | 无 | 否 | 见 §7 | ✅ 2026-11-27 已完成（两轮 7 处 + 第三轮 06/02/00 再统一） | 已完 |
@@ -34,8 +34,12 @@
 | T11 | **06 §8 拍板落地**：三轮共 29 项已写回 06/00/02/03/07/09/11（2026-11-27） | — | 否 | 文档 + 相关实现 | ✅ 文档已完成；实现按拍板值（剩余待定见 06 §8.3） | 已完 |
 | T12 | **M2 战斗原型**（3 武器 / ADS / 后坐力 / AI 视锥听觉） | T7 + TTK 数值（M2 实测） | 否（框架已定） | `Scripts/Gameplay/` | 手感可调参；AI 会压制与绕后 | 1–2 周 |
 | T13 | **R11 竖向连接系统 + 两端撤离**：StairGraphPlan（每对相邻层 2 条独立单层楼梯 + 中心电梯）/ ExtractionPlan（每端 4 点、2 闸点房、电梯卡） | T1 | 否（第三轮已拍板） | 新 `LevelGen/StairGraphPlan.cs`、`LevelGen/ExtractionPlan.cs`；`FloorSpec`/`RaidPlan` 扩字段；废弃 `StairWestRect`/`StairEastRect`/`UseCores` | ✅ **2026-11-27 已完成**：`StairGraphPlan.cs` + `ExtractionPlan.cs`；`SlicePlanner` 固定 4 层 30–33k㎡；旧 `UseCores/StairWestRect/StairEastRect` 已删除 | 已完 |
+| T14 | **规则层与对局规则**（WP-R1/R2，[14](14-rules-and-run-state.md)） | T3 | 否 | 新 `Scripts/Rules/`（10 文件）+ `Gameplay/Raid/`（3 文件）+ `PlayerVitals` + `UI/RaidHud` | ✅ **2026-11-29 已完成**：DamageModel/Ballistics/Vitals/ItemDb/GridInventory/LootTuning/LootRoller/RunState + 57 条 EditMode；RaidSession 接线 + 2 条 PlayMode 冒烟；全量 553 全绿 | 已完 |
+| T15 | **搜刮容器与交互**（M3）：容器 prefab、开箱读条、`LootRoller` 接场景、拾取进 `GridInventory` | T14 | 否（容器密度已定 03-balance §2.2） | `Gameplay/Interaction/` + `Data/PropCatalog` 容器条目 | 每层容器按密度生成；开箱有读条与音效位；拾取受负重限制 | 3–5 天 |
+| T16 | **背包 UI**（M3）：10×6 网格、拖拽/旋转、负重显示、容器界面 | T14/T15 | 否 | `UI/InventoryHud.cs` | 与 `GridInventory` 完全一致（旋转/堆叠/拒绝超重）；键位可重绑 | 3–5 天 |
+| T17 | **仓库 / 存档 / 死亡结算**（M3）：`profile.json` 原子写、版本迁移、结算界面 | T14 | 否 | 新 `Scripts/Data/ProfileStore.cs` + `Gameplay/Raid/RaidSettlement.cs` | 断电模拟不损坏存档；死亡/撤离都能正确结算；重开一局资源回滚 | 3–5 天 |
 
-> 顺序建议：T1 → T13 → T2 → T3 → T4 → T5 → T12；T7/T9 有高性能机时穿插。理由：先把 06 §10 变成测试护栏，再动会改生成器/场景的 R9 和材质。（T6 文档统一已于 2026-11-27 完成）
+> 顺序建议：T4 → T15 → T16 → T17；T7/T9 有高性能机时穿插。13 号那条生成器重构线在动 `FloorTypes`/`FloorGeometry` 时，先避开 T4 对 `FloorPlan` 的改动。
 
 ---
 
@@ -207,7 +211,7 @@
 - **M1-D**：道具命中 89.6%，零星灰盒。
 - **多边形化第 3–4 步**：导航栅格 / 小地图 / 分块仍按房间矩形；斜墙隔断 + L 形合并未做。
 - **美术脚本不在仓库**：`F:\ComfyUI\efw_gen_materials.py`、`efw_post_materials.py`（本机 ComfyUI 目录）；换机要带。
-- **本机编辑器路径**：`D:/workspace/2022.3.62t18/Editor/Tuanjie.exe`（07 交接文档里的 `F:/Workspace/UNITY/...` 路径已过期；`game/ProjectSettings/ProjectVersion.txt` = 2022.3.62t18 / 1.11.1）。
+- **本机编辑器路径**：`F:/Workspace/UNITY/2022.3.62t18/Editor/Tuanjie.exe`（`game/ProjectSettings/ProjectVersion.txt` = 2022.3.62t18 / 1.11.1）；git 在 `F:\Tools\git\cmd`。
 
 ---
 
@@ -215,20 +219,22 @@
 
 ### 10.1 常用命令
 
-```bash
-# 全量 EditMode（必须后台跑，约 5–20 分钟；不要 -quit，等 Tuanjie 进程退出再读结果）
-"D:/workspace/2022.3.62t18/Editor/Tuanjie.exe" -batchmode -projectPath "D:/workspace/ESCAPE FROM WORK/game" \
-  -runTests -testPlatform EditMode \
-  -testResults "D:/workspace/ESCAPE FROM WORK/game/TestResults/editmode-YYYYMMDD.xml" \
-  -logFile "D:/workspace/ESCAPE FROM WORK/game/TestResults/editmode-YYYYMMDD.log"
+```powershell
+# 全量 EditMode（必须后台跑，约 10 分钟；不要 -quit，等 Tuanjie 进程退出再读结果）
+# 注意：Start-Process 的参数要拼成一整条带引号的字符串，别用数组（含空格的路径会被拆开）
+$exe = 'F:\Workspace\UNITY\2022.3.62t18\Editor\Tuanjie.exe'
+$arg = '-batchmode -projectPath "F:\Workspace\ESCAPE FROM WORK\game" ' +
+       '-runTests -testPlatform EditMode ' +
+       '-testResults "F:\Workspace\ESCAPE FROM WORK\game\TestResults\editmode-YYYYMMDD.xml" ' +
+       '-logFile "F:\Workspace\ESCAPE FROM WORK\game\TestResults\editmode-YYYYMMDD.log"'
+Start-Process -FilePath $exe -ArgumentList $arg
 
 # 重建美术材质（改 Art/Textures 后）
-"D:/workspace/2022.3.62t18/Editor/Tuanjie.exe" -batchmode -projectPath game \
-  -executeMethod EscapeFromWork.EditorTools.MaterialArtLibrary.BuildAll -quit
+Start-Process -FilePath $exe -ArgumentList '-batchmode -projectPath "F:\Workspace\ESCAPE FROM WORK\game" -executeMethod EscapeFromWork.EditorTools.MaterialArtLibrary.BuildAll -quit'
 ```
 
-- EditMode 基线：**226/226 通过**（2026-11-28 15:09，T3 + 共享墙体这批后，结果 `game/TestResults/editmode-20261128-t3.xml`，623.7s；新增 `TowerPlanTests` 5 条）。上一基线 220/220 见 `game/TestResults/editmode-20261127-props.xml`，208/208 见 `editmode-20261127-signage.xml`，更早 207/207 见 `t1-t13-r9-full-fix4-20261127.xml`，148/148 见 `editmode-t1-baseline-20261127.xml`。
-- **结果判定**：XML 的 `testcasecount/result` 才是结论；Unity batch 在编辑器退出前就已写好 XML，可轮询文件出现。`-testResults` 尽量传绝对路径（相对路径会落到 `game/game/...`）。
+- EditMode 基线：**553 项**（2026-11-29 03:51，`game/TestResults/wp4c.xml`：552 通过、0 失败、1 跳过）。历史：475（规则层 R1，`efw-r1-full.xml`）→ 418（2026-11-28 WP4 前）→ 226（T3 后，`editmode-20261128-t3.xml`）→ 220（`editmode-20261127-props.xml`）→ 208（`editmode-20261127-signage.xml`）→ 207（`t1-t13-r9-full-fix4-20261127.xml`）→ 148（`editmode-t1-baseline-20261127.xml`）。
+- **结果判定**：XML 的 `testcasecount/result` 才是结论；Unity batch 在编辑器退出前就已写好 XML，可轮询文件出现。`-testResults` 尽量传绝对路径（相对路径会落到 `game/game/...`）。batchmode 启动可能被 licensing 卡 5–6 分钟（日志冻结、CPU 仍涨），不要以为卡死。
 - 测试结果 XML 里 `testcasecount` 才是用例数（`[Test]` 特性只有 95 个，参数化 `[TestCase]` 才会到 148）。
 
 ### 10.2 禁区与硬约束
@@ -266,20 +272,32 @@
 
 ### 10.6 2026-11-28 这批（T3 运行时多楼层 + 共享墙体）
 
-- **T3 打通**：`Gameplay/TowerRuntime.cs`（4 层 × `FloorToFloor`=4.2m、NavMesh 用 `NavMesh.AddNavMeshData(data, Vector3.up*LevelY, identity)` 分层偏移、E/Q 在核心筒里切层、`SwitchTo` 统一走 `Teleport`）；`Editor/TowerSetup.cs` 生成 `Scenes/TowerTest.unity` 与 Windows 包；`Editor/TowerCapture.cs` 出 `tower-f1..f4.png`、`tower-stack.png`、语义平面图 `tower-plan-f3.png`；`TowerPlanTests` 5/5。出包后 `EFW_Tower.exe -towerCapture` 实测四层 0.52–0.58s/层、正常退出。详见 `12-t3-wip.md`。
+- **T3 打通**：`Gameplay/TowerRuntime.cs`（4 层 × `FloorToFloor`=4.2m、NavMesh 用 `NavMesh.AddNavMeshData(data, Vector3.up*LevelY, identity)` 分层偏移、E/Q 在核心筒里切层、`SwitchTo` 统一走 `Teleport` 并清速度、`ActiveRadius`/`NeighbourRadius` 只留当前层 ± 邻居）；`Gameplay.asmdef` 为此加了 `EscapeFromWork.LevelGen`；`Editor/TowerSetup.cs` 菜单 `Escape From Work/T3/Build Tower Test Scene` 生成 `Scenes/TowerTest.unity`、菜单 `.../Build Windows Player` 出 `Builds/Windows/EFW_Tower.exe`；`Editor/TowerCapture.cs` 出 `tower-f1..f4.png`、`tower-stack.png`、语义平面图 `tower-plan-f3.png`；`TowerPlanTests` 5/5（四层连续、电梯同 rect、每对相邻层 1 电梯 + 2 楼梯、四层独立 seed、`LevelY(i)=i*4.2`）。出包后 `EFW_Tower.exe -towerCapture` 实测四层 0.52–0.58s/层（日志 `[Tower] F0..F3 built in 566/581/572/523 ms`）、自动截图后 exit 0。
+- **T3 下一步**（仍未做）：电梯井四面是墙，进层要自己走出来——给核心筒开电梯门或把电梯厅并进走廊；AI/怪物的 NavMesh 要按层登记（与 T9 的每块 NavMesh 共用一套层偏移）；`TowerTest` 只验证切层，楼层条 HUD 属 T4。
 - **打包 shader 坑**：`Shader.Find("Unlit/Transparent")` 在 player 里返回 null（被剥离），标识牌抛 `InvalidOperationException`。现在 `SignageRenderer` 先取 `Resources/SignageUnlit.mat`（菜单 `Escape From Work/Art/Rebuild Signage Material` 生成），`Shader.Find` 只作兜底。
 - **"两道墙夹窄缝"**：3D 上是两件事叠加。① `SolidMass` 与 0.4m 墙体重叠共面（z-fighting）→ `CollectVoidBoxes` 现在排除墙盒占位（`Build` 里先复制 wallBoxes 再传进去）；② 走廊/楼梯/核心筒的边落在另一块开放空间里时（connector 整段落进走廊等），会凭空切出两堵平行墙 → `AddEdgesSkippingFake` 沿边采样，**全部 5 个采样点都落在另一块空间内、且边与该空间长轴平行**才丢掉（横穿路口的横边必须保留，否则走廊交汇处会捅出 50m+ 直视线，`SightlineTests`/`LevelAudit` 会挂）。修完 `WallGapProbe` 的 0.9/1.4m 档清零，只剩 2.3m（服务廊）与 ≥2.7m（支廊）合法值。
 - **相邻房间共墙本来就成立**：`RoomGapProbe` 量到四层 65/96/79/70 对相邻房间 gap 恒 0.40m（= `WallBodyThickness`）；每层只有 1–2.5m 的无名夹缝。试过 `AbsorbDeadGaps` 把夹缝并进较大房间，但这会改 plan，四条视线/撤离点不变量直接挂（`Batch1000` extractions 7>6、`SightlineTests` 53.1m、`LevelAudit` 56.2m、`ExtractionSpread` 远点 1<2），已回滚；夹缝改由几何层 `FillWallSlivers`（缝中点不在开放空间时放宽到 2.8m）视觉填死，不动 plan。
 - **走廊薄片**：`EmitCorridorBand` 把 <1.2m 的碎片踢出走廊登记（与 LevelAudit 口径一致），交给 `CollectVoidBoxes` 砖成实体，避免 0.5m 死缝。
 - 本批新增/改动的诊断工具：`Editor/WallGapProbe.cs`、`Editor/RoomGapProbe.cs`、`Editor/DeadSpaceProbe.cs`（菜单都在 `Escape From Work/Debug/`）。
 
+### 10.7 2026-11-29 这批（规则层 Rules + 对局规则 RaidSession，WP-R1/R2）
+
+- **规则层** `game/Assets/_Project/Scripts/Rules/`（asmdef `noEngineReferences: true`、`references: []`）：`DamageTuning`/`DamageModel`（护甲等级 × 子弹等级矩阵、部位倍率、耐久修正 0.5–1、穿透判定、ShotsToKill/SecondsToKill）、`Ballistics`（`TimeOfFlight`/`Drop`/`TryGetAimAngle`）、`VitalsModel`（倒地 60s 流血、救起 40%、自救针、倒地移速 0.35）、`ItemDb` + `GridInventory`（10×6、负重 25kg、旋转/堆叠、整批失败不留半截）、`LootTuning` + `LootRoller`（15 类容器档位权重、同 seed 同序列）、`RunState`（5 阶段；27 分钟关每端 1 个免费点、28 分钟最后警告、30 分钟超时；可用性/可见性；读条/取消/受伤打断；拉闸与全楼广播；电梯卡 2 张；倒地/救援/灭队）。
+- `RunState` 的零分配口径：事件是 **struct**，全部文案在构造 / `AddMember` 时预生成，`Events` 容量 64，已访问楼层与已拉闸的点用 `ulong` 位掩码；`Tick_DoesNotAllocate` 用 `GC.GetAllocatedBytesForCurrentThread` 钉住。
+- **对局接线**：`Gameplay/Raid/RaidSession.cs`（把 `RaidPlan` 的 8 个撤离点与 2 个闸翻译成 `ExtractionDescriptor`/`GateDescriptor`，生成本端 4 个读条区与 2 个闸交互点，父节点挂在 Session 上、**不随流式楼层卸载**；调试键 K 打伤 / H 自救 / G 拉闸 / R 重开）、`ExtractionChannel.cs`（距离判定 1.75m + 高度 2m——CharacterController 没有 Rigidbody，`OnTriggerStay` 不会触发）、`GateSwitch.cs`（E 拉闸）、`PlayerVitals.cs`（倒地/死亡时锁跳跃、缩移速，`CanShoot` 给武器做门禁）、`UI/RaidHud.cs`（时钟/阶段/生命/护甲/读条/最近 4 条事件/结局覆盖）。
+- 既有文件改动：`TowerRuntime.cs` +9/−6（`StartRaidSession`、captureMode、`Initialize` 末尾自动挂 `RaidSession`）、`HitscanWeapon.cs` +3、`FirstPersonController.cs` +3/−1（`AllowJump`）、4 个 asmdef 各 +1~2 行。
+- 测试：Rules **57 条** EditMode + `RaidSessionSmokeTests` **2 条** PlayMode；全量 **553 / 553**、PlayMode **4 / 4** 全绿（2026-11-29 03:51 实测，`game/TestResults/wp4c.xml`）。
+- 偏离与注意：`RaidEvent` 是 struct；**独狼不灭队**（`count < 2` 不触发"全队倒地"，倒地走 60s 流血 + 1 支自救针，流血倒满才 Dead）；新增 `VitalsModel.SetBleedSeconds`；两个闸都建代理（对端闸被拉只影响对端可用性）；`GridInventory` 的掩码最多 64 格（10×6 = 60 够用，换大背包要改多字掩码）；`-towerCapture` 与 batchmode 下不挂 Session、不画 HUD。
+- 未做：真人手感验证（减速/禁跳/禁射只靠代码审读 + 冒烟）；撤离读条没有音效与动画；`RaidHud` 和 `MapHud` 一样用 OnGUI，后续若换 UI Toolkit 要一起迁。
+
 ---
 
 ## 11. 下次会话开场
 
-1. 先读 [07-handoff.md](07-handoff.md)（现状 / 教训 / 禁区 / 资源）→ 本文件（待办）。
-2. `git log --oneline -8` 对齐 HEAD（本机最新 = `ee82de4`「运行时: T3 四层叠放 + 共享墙体去假边、打包 signage 材质」；其前 `d434134` T3 进行中状态、`62d850a` 办公区墙裙、`7dbf710` 纸箱堆、`6550997` 设施墙裙、`6f21b51`/`1c8e5a9` 道具与设施面层、`149af02` R9 出图修复）；`git status` 应干净。
-3. 先跑 §10.1 的 EditMode 确认 **226/226** 基线，再动手。
-4. 下一步按 **T3（运行时多楼层）→ T4（MapHud）→ T5（材质槽）**；T7（60fps 实测）/T9（LOD+NavMesh）需要高性能机，T10（多边形化）与 T12（战斗原型）按需穿插。每完成一项在 §1 表里改状态并提交（commit message 沿用 `生成器(Rx): ...` / `文档: ...` 风格）。
+1. 先读 [07-handoff.md](07-handoff.md)（现状 / 教训 / 禁区 / 资源）→ 本文件（待办）→ [13](13-structure-first-spec.md) 与 [14](14-rules-and-run-state.md)（在做的两条工作线）。
+2. `git log --oneline -8` 对齐 HEAD；`git status` 应干净（团结打开工程会改写 URP/ShaderGraph/`.mat` 行尾，提交前 `git checkout --` 还原）。
+3. 先跑 §10.1 的 EditMode 当基线（2026-11-29 起是 **553** 条、PlayMode 4 条，全绿）。batchmode 启动阶段可能被 licensing 卡 5–6 分钟（日志不动、CPU 仍涨），别以为卡死；等 `Tuanjie` 进程退出再读 XML。
+4. 下一步按 **T4（MapHud 新规则）→ T15（搜刮容器）→ T16（背包 UI）→ T17（存档/仓库/结算）**；T7（60fps 实测）/T9（LOD+每块 NavMesh）需要高性能机（本机 9800X3D + 4070TiS 可做），T10（多边形化）与 T12（战斗原型）按需穿插。每完成一项在 §1 表里改状态并提交（commit message 沿用 `生成器(Rx): ...` / `运行时: ...` / `文档: ...` 风格）。
 5. 06 已定稿（§8.1/§8.2/§8.4 共 29 项）；剩余待定见 06 §8.3，未定前不要改「经济数值 / 首发武器 / AI 难度分档 / Boss 战斗形式」相关实现。
-6. 本轮踩过的坑：改完 `.cs` 必须 touch（`ops_edit_file` 保留旧 mtime，Unity 会跑旧 DLL）；测试前先 `Stop-Process` 残留的 Tuanjie 进程，否则报 “Multiple Tuanjie instances cannot open the same project” 直接崩；日志常是无效 UTF8，用 PowerShell `Select-String` 取行。
+6. 13 号那条生成器重构线在 WP4，会频繁动 `LevelGen/FloorTypes.cs`、`FloorGeometry.cs`、`SurveyCapture.cs` 与生成器测试——接手玩法/UI 的人优先避开这些文件，动 `FloorPlan` 字段前先 `git status` 看对方有没有未提交改动。
+7. 本轮踩过的坑：改完 `.cs` 必须 touch（编辑器会跑旧 DLL）；测试前先确认没有残留 `Tuanjie` 进程（否则报 "Project folder or disk is read only" / `HandleProjectAlreadyOpenInAnotherInstance` 直接崩）；日志常是无效 UTF8，用 `Select-String` 取行；PowerShell 用 `Start-Process -ArgumentList` 传含空格的工程路径会被拆坏，要拼成一整条带引号的字符串再传。

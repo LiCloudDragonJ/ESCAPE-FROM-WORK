@@ -4,17 +4,19 @@
 
 - 引擎：团结引擎 1.11.1（基座 Unity 2022.3.62t18）+ URP 14.2.0-t1
 - 平台：Windows PC（单机优先，联机预留）
-- 当前阶段：M1 程序化楼层生成器（M0 地基已完成）
+- 当前阶段：**M1 生成器 + 运行时四层已打通**（固定 4 层 / 每层 30–33k㎡ / 两端出生对端撤离）；生成器骨架重构（区域先行、非轴对齐）正在 WP4；规则层与对局规则（`Rules` + `RaidSession`）已完成，M2 战斗、M3 搜打撤的 UI/容器/存档待做
 
 ## 仓库结构
 
 ```
 game/                        团结引擎工程（唯一工程，必须用 1.11.1 打开）
-  Assets/_Project/Scripts/   Core / Data / LevelGen / Gameplay / AI / UI
-  Assets/_Project/Scenes/    Whitebox.unity（M0 白盒）、FloorTest.unity（M1 生成楼层）
-  Assets/_Project/Materials/ 灰盒材质
-  Assets/tests/              EditMode / PlayMode 测试
-docs/3d-rebuild/             3D 重构：决策、技术方案、关卡设计、里程碑、出图、AI 3D 参考
+  Assets/_Project/Scripts/   Core / Data / LevelGen / Rules / Gameplay / AI / UI
+  Assets/_Project/Scenes/    Whitebox（M0 白盒）、FloorTest（单层生成）、FloorStreamingTest、TowerTest（四层叠放）
+  Assets/_Project/Materials/ 灰盒与程序化材质
+  Assets/tests/              EditMode（含 Rules/） / PlayMode
+docs/3d-rebuild/             00–14 设计与交接文档、screenshots/ 出图、tools/ 出图脚本
+docs/research/               一手调研（撤离点 / 室内空间 / 数值经济）
+docs/archive/                过期参考资料（AI 3D 生成，已被 10 取代）
 ```
 
 旧 2.5D 原型（2026-07）已与当前工程完全隔离：只存在于分支 `legacy-2.5d`（指向 2026-07-17 的最后一次提交），`main` 只保留 2026-11-24 起重做的新工程，不含任何旧工程文件。
@@ -23,35 +25,39 @@ docs/3d-rebuild/             3D 重构：决策、技术方案、关卡设计、
 
 1. 用团结引擎 **1.11.1** 打开 `game/`（不要用别的版本，会静默改写 ProjectVersion）。
 2. 白盒：打开 `Assets/_Project/Scenes/Whitebox.unity` → Play → F3 看帧率。
-3. 生成楼层：菜单 `Escape From Work/M1/Build 3D Floor Scene` 重建 `FloorTest.unity` → Play；按 M 开地图（区域级迷雾 + 本队撤离点常显，不暂停）。
+3. 单层生成：菜单 `Escape From Work/M1/Build 3D Floor Scene` 重建 `FloorTest.unity` → Play；按 M 开地图（区域级迷雾；撤离点门控仍是旧规则，T4 待做）。
+4. 四层一局：打开 `Assets/_Project/Scenes/TowerTest.unity` → Play。站在核心筒里按 **E / Q** 上下一层；调试键 **K** 对自己打 35 点伤害、**H** 用自救针、**G** 拉本端闸、**R** 重开一局（仅在光标锁定时生效，`-towerCapture` / batchmode 下关闭）。
 
 ## 测试
 
 ```bash
 "<团结安装目录>/2022.3.62t18/Editor/Tuanjie.exe" -batchmode \
   -projectPath "<repo>/game" -runTests -testPlatform EditMode \
-  -testResults "<repo>/game/m1-tests.xml" -logFile m1-tests.log
+  -testResults "<repo>/game/TestResults/editmode.xml" -logFile editmode.log
 ```
 
 路径按本机安装位置替换（例如 `F:\Workspace\UNITY\2022.3.62t18\Editor\Tuanjie.exe`）。
-注意：`-runTests` **不能带 `-quit`**（会 exit 0 但不生成 XML）；同一工程同时只允许一个编辑器实例。
+注意：`-runTests` **不能带 `-quit`**（会 exit 0 但不生成 XML）；同一工程同时只允许一个编辑器实例；测试完等 `Tuanjie` 进程退出再读 XML。
+当前基线：**EditMode 553 条、PlayMode 4 条，全绿**（2026-11-29 实测；改生成器任何规则前先跑一遍当基线）。
 
-## 生成器与编辑器工具
+## 代码地图（`game/Assets/_Project/Scripts/`）
 
-- `LevelGen/FloorGenerator.cs`：BSP 随机切分（随机切、切分时预留走廊带、多门、环路门、几何连通兜底、出生区吸附、撤离点散布自检）。同一 seed 完全确定。
-- `LevelGen/CoverProps.cs`：走廊掩体三档双侧成组刷点 + 长走廊隔断墙。
-- `LevelGen/FloorGeometry.cs`：灰盒几何合并、NavMesh 烘焙、灯池。
-- `UI/MapHud.cs`：地图迷雾与撤离点标记。
-- 菜单 `Tools/EFW/Floor Lab`：调参 + 俯视出图，`Floor Lab — 批量出图` 出多 seed 对比。
+- `LevelGen/`：生成器。`SlicePlanner`（固定 4 层、真实楼层号）、`FloorGenerator` / `FloorEnvelope`、区域与形状（`ZonePartition` / `ZoneConnect` / `ZoneFill` / `PolyGeom` / `ZonePlanBuilder`）、走廊与门（`CorridorSlicer` / `CorridorBreaks` / `RoomDoorPolicy` / `PolyDoorPolicy`）、设施语法（`FacilityGrammar` / `GrammarLibrary`）、竖向与撤离（`StairGraphPlan` / `ExtractionPlan`）、实体化（`FloorGeometry` / `PolyWallBuilder` / `FloorChunk*`）、审计（`LevelAudit` / `SightlineAudit` / `FloorValidator`）。
+- `Rules/`：**纯 C# 规则层**（`noEngineReferences`，不引用 UnityEngine）：`DamageModel` / `DamageTuning`、`Ballistics`、`VitalsModel`、`ItemDb` / `GridInventory`、`LootTuning` / `LootRoller`、`RunState`（对局时钟、阶段、撤离可用性/可见性、读条、拉闸、电梯卡、倒地/救援/灭队）。
+- `Gameplay/`：`TowerRuntime`（四层运行时 + E/Q 切层）、`Raid/RaidSession` + `ExtractionChannel` + `GateSwitch`（对局接线）、`Player/FirstPersonController` + `PlayerVitals`、`Weapons/HitscanWeapon` + `ImpactFx`。
+- `UI/`：`MapHud`（雾图，旧规则待 T4）、`RaidHud`（时钟/阶段/生命/护甲/读条/事件/结局覆盖）、`PlayTestControls`。
+- `Editor/`：场景与出图（`M1FloorScene`、`TowerSetup`、`TowerCapture`、`SurveyCapture`、`ZoneAxonRender`）、`FloorLabWindow`、材质与道具管线（`MaterialArtLibrary`、`PropPipeline`）、探针（`WallGapProbe` / `RoomGapProbe` / `DeadSpaceProbe` / `PropAuditProbe`）。
 
 ## 开发约定
 
 - 只用团结引擎 **1.11.1** 打开 `game/`；同一工程同时只允许一个编辑器实例。
 - 生成器必须确定性：同一 seed 结果完全一致，禁止 `UnityEngine.Random`（统一用 `System.Random` 实例）。
-- asmdef 单向分层：LevelGen 不依赖 Gameplay；规则类逻辑保持纯 C#（为联机预留）。
-- `-runTests` 不能带 `-quit`（会静默不产 XML）。
-- 设计文档只写进 `docs/3d-rebuild/`。
+- asmdef 单向分层：`Core` ← `Data` ← `LevelGen` / `Rules` ← `Gameplay` / `UI`；`Rules` 不依赖上层、也不引用 UnityEngine（为联机与无头测试预留）。
+- `-runTests` 不能带 `-quit`；改完 `.cs` 要 touch（编辑器会跑旧 DLL）。
+- 设计文档只写进 `docs/3d-rebuild/`；中文 Markdown 用编辑器改，不要用 PowerShell 整篇改写。
+- 团结打开工程会改写 `URP-HighFidelity-Renderer.asset` / `ShaderGraphSettings.asset` / 部分 `.mat` 的行尾，提交前 `git checkout --` 还原。
 - 未经明确指示不要 commit / push。
+- 接手先读 [07-handoff.md](docs/3d-rebuild/07-handoff.md) → [11-todo-handover.md](docs/3d-rebuild/11-todo-handover.md) → 13/14（在做的两条工作线）。
 
 ## 设计文档
 
@@ -60,12 +66,15 @@ docs/3d-rebuild/             3D 重构：决策、技术方案、关卡设计、
 | [00-decisions.md](docs/3d-rebuild/00-decisions.md) | 已定决策（FPS、PvPvE、逐层匹配、存档点、Boss、地图迷雾…） |
 | [01-tech-plan.md](docs/3d-rebuild/01-tech-plan.md) | 技术方案（工程、包、asmdef、生成管线预算、存档、联机） |
 | [02-level-design.md](docs/3d-rebuild/02-level-design.md) | 关卡设计（尺度、层高吊顶、走廊分级与掩体、出生撤离、地图迷雾） |
-| [03-milestones.md](docs/3d-rebuild/03-milestones.md) | 里程碑定义、验收门槛、风险与不做清单（当前状态见 07） |
+| [03-milestones.md](docs/3d-rebuild/03-milestones.md) | 里程碑定义、验收门槛、风险与不做清单（当前状态见 07/11） |
 | [04-3d-assets.md](docs/3d-rebuild/04-3d-assets.md) | 3D 资产命名与建模规范 |
 | [05-plan-prototype.md](docs/3d-rebuild/05-plan-prototype.md) | 2D 平面原型（Python）与结论 |
-| [06-raid-structure.md](docs/3d-rebuild/06-raid-structure.md) | 对局结构：随机垂直切片、25 分钟、撤离与封死区 |
-| [07-handoff.md](docs/3d-rebuild/07-handoff.md) | **交接文档：现状 / 已完成 / 下一步 / 教训 / 资源清单** |
+| [06-raid-structure.md](docs/3d-rebuild/06-raid-structure.md) | 对局结构：固定 4 层、30 分钟、撤离与封死区、29 项拍板 |
+| [07-handoff.md](docs/3d-rebuild/07-handoff.md) | **交接文档：现状 / 代码地图 / 已完成 / 下一步 / 教训 / 资源清单** |
 | [08-materials.md](docs/3d-rebuild/08-materials.md) | PBR 材质库 31 套（清单 / tiling / 槽位 / 生成方式） |
 | [09-facilities.md](docs/3d-rebuild/09-facilities.md) | 设施语法库 12 类 × 主题包与验收 |
-| [10-art-pipeline.md](docs/3d-rebuild/10-art-pipeline.md) | 美术管线：Blender 41 道具 / 图生 3D / Unity 导入 |
+| [10-art-pipeline.md](docs/3d-rebuild/10-art-pipeline.md) | 美术管线：Blender 82 道具 / 图生 3D / Unity 导入 |
+| [11-todo-handover.md](docs/3d-rebuild/11-todo-handover.md) | 待办总表、拍板记录、环境坑、分批记录 |
+| [13-structure-first-spec.md](docs/3d-rebuild/13-structure-first-spec.md) | 生成器骨架重构（区域先行 / 非轴对齐）规格与验收 |
+| [14-rules-and-run-state.md](docs/3d-rebuild/14-rules-and-run-state.md) | 规则层与对局规则工作包（Rules / RunState / RaidSession） |
 | [docs/archive/](docs/archive/ai-3d-generation-reference.md) | 归档：AI 3D 在线服务与 MCP 方案参考（已被 10 取代） |

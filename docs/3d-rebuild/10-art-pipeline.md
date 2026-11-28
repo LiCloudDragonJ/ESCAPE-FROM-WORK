@@ -12,10 +12,10 @@
 
 两条管线都输出 **FBX + JSON（尺寸/tris/材质槽）**，交给同一个导入器 `Editor/Tools/PropPipeline.cs` 生成 prefab 并写 `PropCatalog`。
 
-## 2. Blender 参数化道具（41 件）
+## 2. Blender 参数化道具（82 件）
 
 ```powershell
-# 全量（会重导 41 件）
+# 全量（会重导 82 件）
 & "F:\Tools\blender\blender-4.2.9-windows-x64\blender.exe" -b -P "tools\blender\gen_props.py" -- --out "game\Assets\_Project\Art\Props"
 # 单批
 & "...\blender.exe" -b -P "tools\blender\gen_props.py" -- --out "...\Art\Props" --only office_chair,plant
@@ -64,7 +64,7 @@
 
 ### 踩过的坑
 
-- **`finish()` 的 pivot bug**：旧写法直接减世界坐标包围盒、但没把活动物体 `location` 归零，mesh 底面落在 `-location.z`（`desk` zmin=-0.725、`bed` -0.22、`locker` -0.90）。`PropPipeline` 用 JSON 高度生成 `BoxCollider(center.y=height/2)`，pivot 偏了模型会陷进地板。已修为"先 `transform_apply` 再平移"，全量重跑后 41 件的 zmin 全为 0.000。
+- **`finish()` 的 pivot bug**：旧写法直接减世界坐标包围盒、但没把活动物体 `location` 归零，mesh 底面落在 `-location.z`（`desk` zmin=-0.725、`bed` -0.22、`locker` -0.90）。`PropPipeline` 用 JSON 高度生成 `BoxCollider(center.y=height/2)`，pivot 偏了模型会陷进地板。已修为"先 `transform_apply` 再平移"，全量重跑后 82 件的 zmin 全为 0.000。
 - `merge_manifest()`：`--only` 分批生成时必须读回旧清单再合并，否则会把其它道具条目冲掉。
 - 新道具超预算要拦：`TRI_BUDGET` + `build_one` 自检 + `main()` exit 3。
 
@@ -103,7 +103,7 @@ F:\ComfyUI\venv\Scripts\python.exe tools\img2mesh\run_tsr.py --image <png> --out
 
 ## 5. 已知缺口
 
-1. **没有 LOD1**：41 件只有 LOD0，tris 余量足够但远距离切换还没做。
+1. **没有 LOD1**：82 件只有 LOD0，tris 余量足够但远距离切换还没做。
 2. **玻璃仍不完全透明**：扁平材质只贴 albedo，`FrostedGlass` 给的是灰白磨砂面（看起来是磨砂玻璃，但没有真正透明/折射）。要真透明得单开一套 URP 透明材质并在 `BuildPrefab` 里按材质名保留 FBX 上的原始分槽。
 3. **尺寸与 PropSpec 有出入**：折叠椅 0.82m（Spec 0.5）、泵组深 0.68m（Spec 0.6）、病床 1.52m 含输液架——贴墙摆放可能嵌墙，碰撞盒高度可在 prefab 上单独调。
 4. **UV 是立方体投影**：`sign_stand` 的牌面还只是"1 米 1 次"的木纹/金属纹，没有单独排牌面 UV；贴 signage 图需要给它一块独立 UV 区。

@@ -15,7 +15,7 @@
 | 项 | 决定 |
 |---|---|
 | 引擎 | 团结 1.11.1（2022.3.62t18） |
-| 编辑器 | 团结安装目录下的 2022.3.62t18/Editor/Tuanjie.exe（本机示例 D:/workspace/2022.3.62t18/Editor/Tuanjie.exe） |
+| 编辑器 | 团结安装目录下的 2022.3.62t18/Editor/Tuanjie.exe（本机示例 F:/Workspace/UNITY/2022.3.62t18/Editor/Tuanjie.exe） |
 | 渲染 | URP 14.2.0-t1（与团结 2022.3 配套） |
 | 工程 | 仓库内 game/（路径无空格） |
 | 平台 | PC Windows x86_64，DX11 |
