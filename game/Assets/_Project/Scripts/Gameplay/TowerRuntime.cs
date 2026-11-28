@@ -38,6 +38,9 @@ namespace EscapeFromWork.Gameplay
         public Key UpKey = Key.E;
         public Key DownKey = Key.Q;
 
+        [Header("Raid rules")]
+        public bool StartRaidSession = true;
+
         public RaidPlan Raid { get; private set; }
         public int ActiveFloor { get; private set; }
         public int FloorCount => Raid != null ? Raid.FloorCount : 0;
@@ -49,16 +52,14 @@ namespace EscapeFromWork.Gameplay
         FirstPersonController controller;
         float lastBuildMs;
         string hint = "";
+        bool captureMode;
 
         void Start()
         {
+            string[] args = System.Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length; i++) if (args[i] == "-towerCapture") captureMode = true;
             if (Raid == null) Initialize(Seed);
-            for (int i = 0; i < System.Environment.GetCommandLineArgs().Length; i++)
-                if (System.Environment.GetCommandLineArgs()[i] == "-towerCapture")
-                {
-                    StartCoroutine(AutoCapture());
-                    break;
-                }
+            if (captureMode) StartCoroutine(AutoCapture());
         }
 
         /// <summary>
@@ -119,6 +120,8 @@ namespace EscapeFromWork.Gameplay
             ActiveFloor = 0;
             RebuildAround(0);
             PlacePlayerAtElevator(0);
+            if (StartRaidSession && !captureMode && GetComponent<RaidSession>() == null)
+                gameObject.AddComponent<RaidSession>();
         }
 
         /// <summary>Rebuild the floors around <paramref name="index"/> and make it the active one.</summary>

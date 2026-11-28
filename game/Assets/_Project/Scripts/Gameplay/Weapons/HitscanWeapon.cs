@@ -17,6 +17,7 @@ namespace EscapeFromWork.Gameplay
         public float recoilYaw = 0.45f;
 
         FirstPersonController _controller;
+        PlayerVitals _vitals;
         Camera _view;
         float _nextShotTime;
 
@@ -30,6 +31,8 @@ namespace EscapeFromWork.Gameplay
         void Update()
         {
             if (_controller == null || !_controller.CursorLocked) return;
+            if (_vitals == null) TryGetComponent(out _vitals);
+            if (_vitals != null && !_vitals.CanShoot) return;
             if (Mouse.current == null || !Mouse.current.leftButton.isPressed) return;
             if (_view == null) _view = ResolveCamera();
             if (_view == null) return;

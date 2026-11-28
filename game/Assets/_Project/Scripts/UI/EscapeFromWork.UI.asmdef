@@ -6,6 +6,7 @@
     "EscapeFromWork.Data",
     "EscapeFromWork.Gameplay",
     "EscapeFromWork.LevelGen",
+    "EscapeFromWork.Rules",
     "Unity.InputSystem"
   ],
   "includePlatforms": [],

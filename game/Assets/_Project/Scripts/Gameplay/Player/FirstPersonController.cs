@@ -19,6 +19,8 @@ namespace EscapeFromWork.Gameplay
 
         [Header("Jump")]
         public float jumpHeight = 1.0f;
+        /// <summary>Set false by the raid rules while the player is downed or dead.</summary>
+        public bool AllowJump = true;
         public float gravity = -26f;
         public float coyoteTime = 0.12f;
         public float jumpBuffer = 0.12f;
@@ -235,7 +237,7 @@ namespace EscapeFromWork.Gameplay
             horizontalVelocity = Vector3.MoveTowards(horizontalVelocity, target, accel * Time.deltaTime);
 
             if (grounded) lastGroundedAt = Time.time;
-            if (input.Jump.WasPressedThisFrame()) lastJumpPressedAt = Time.time;
+            if (input.Jump.WasPressedThisFrame() && AllowJump) lastJumpPressedAt = Time.time;
 
             bool bufferedJump = Time.time - lastJumpPressedAt <= jumpBuffer;
             if (bufferedJump && Time.time - lastGroundedAt <= coyoteTime)

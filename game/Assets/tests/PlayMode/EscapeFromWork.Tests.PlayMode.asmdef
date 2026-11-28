@@ -3,6 +3,8 @@
   "rootNamespace": "EscapeFromWork.Tests",
   "references": [
     "EscapeFromWork.Gameplay",
+    "EscapeFromWork.Rules",
+    "EscapeFromWork.LevelGen",
     "EscapeFromWork.Core"
   ],
   "includePlatforms": [],
