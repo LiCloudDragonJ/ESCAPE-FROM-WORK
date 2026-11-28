@@ -199,14 +199,14 @@ WP4 不能一次切换：几何、门、走廊切段三件事任何一件没跟�
 
 1. 地标：`HasLandmark` 时按 `LandmarkKind` 出大厅（ServerHall 24×36 / Workshop 20×40 / ColdRoom 18×24 / LoadingDock 16×32 / Atrium 18–28 方 / Lobby 12×20），沿相邻边界走廊长边以内侧 2m 步长滑动放置，要求 ≥95% 面积落在本区域内；放好从 Pieces 里减掉（复用 `ZoneConnect` 的凸减凸）；短边 > 20 加 3.6m 环廊 `Role = LandmarkRing`，环廊开口朝那条边界走廊；登记 `plan.Landmarks`
 2. 区内走廊：`Grammar.CorridorSpacing > 0` 时，在局部轴向上每隔 `Spacing` 一条宽 `Width`（区域面积 > 1500 → 3.6，否则 2.7）的带，带长 = 该区域局部 bbox 跨度；每条带 `ClipConvex` 到每个凸块，得到若干共线 `Corridor`（`Dir`/`Width`/`Role = ZoneMain|ZoneSub`/`Length` = 带长），两端必须真落在区域边界上（否则整条丢）；`Spacing == 0`（span / hall）不出区内走廊
-3. 叶子：把凸块沿带边线切出来（仍是凸的），再沿垂直轴递归切到 `[MinRoomArea, MaxRoomArea]`（stopP 表按 Grammar 面积档），每次 `SplitByLine`，全程保持凸
+3. 叶子：把凸块沿带边线切出来（仍是凸的），再沿垂直轴递归切到 `[MinRoomArea, MaxRoomArea]`（stopP 表按 Grammar 面积档），每次 `SplitByLine`，全程保持凸。**分裂守下限**：候选切位（0.75m 步长扫 [0.25, 0.75]）必须让两侧面积都 ≥ 56㎡ 且短边都 ≥ 2.6m，取面积比最接近 1 的那个；所有切位都不合法就停（允许叶子超过 Grammar Max，最多 2×Max），不许切出小房再靠兜底降级。房间尺度验收线：所有 `Normal` 房 ≥56㎡、12 seed 汇总中位 ≥90、单层中位 ≥65。
 4. 房间：`Room.Outline` = 叶子多边形，`Rect` = AABB，`Yaw` = 区域 `Yaw`（被斜切的叶用 `FitOrientedRect.Dir`）；面积 < `MinRoomArea` 的并入相邻叶（长边对齐优先）——**不许再"取最大块丢弃其余"**，`AddRoomClipped` 那条路径 4d 之后不应再被走到
 5. 每条区内走廊至少与一条边界走廊 / 环廊共享 ≥2m 边（`FindSharedEdge`），否则整条并入邻叶，不允许孤岛走廊
 6. 房间不重叠、全部落在本区域 Pieces 内、区域覆盖率 ≥95%（新测试）；**碎片**：宽度 < 2.5m 或面积 < 20㎡ 的凸块先尝试并入同区相邻块，并不掉就整块跳过填充（不计入覆盖率分母之外，合计 ≤ 区域 1%）。WP3c 实测 `minWidth` 仍有 0.6–1.8m 的让边残条，这里是它们的出口。
 
 **4b `LevelGen/CorridorSlicer.cs`（开关关闭）** — `CorridorBreaks` 的 `Dir` 版：沿 `Dir` 每 28m 一个 3m 门斗，横墙门按**站号**奇偶交替到 `±带宽 × 0.25`（不再用 seed 奇偶）；门斗 / 横墙 = `OrientedRect`；老式矩形走廊仍走原 `CorridorBreaks`（两个入口按 `Role` 分流）
-**4c `RoomDoorPolicy` 多边形化（开关关闭）** — 候选从 `Rect` 四向改 `FindSharedEdge`；门位在切向坐标下按原规则（角距 ∈ [0.15, 0.5] ∪ [0.9, 1.2]、对门错位 ≥ 1.10、≥2 个不同面、>400㎡ 长边两端、`NeedsConnector` 喉道 = `OrientedRect`）；老矩形平面输出逐字节不变
-**4d 切换 + 调审计** — `FloorSpec.ZoneDriven = true`：`FloorGenerator.Build` 在 `AddColumns` 之后走 `ZonePartition.Split` → `ZoneConnect.Carve` → `ZoneFill.Fill`，跳过 `AddZones / SplitNode / EmitCorridorBand`；`FloorValidator:52` 改 `StampSpace`；重生成 `audit-seeds-1-20.txt`（单独 commit）；目标 `OverlongCorridors = 0`、`MissingSideExits = 0`、`DeadEndCorridors = 0`、`RoomScale` 达标、非矩形率 ≥50%，并把 `plan.Zones` 四象限、`ZoneOrder`、`SplitNode`、`CorridorWidth(parent)` 一并删掉
+**4c `RoomDoorPolicy` 多边形化（开关关闭）** — 候选从 `Rect` 四向改 `FindSharedEdge`；门位在切向坐标下按原规则（角距 ∈ [0.15, 0.5] ∪ [0.9, 1.2]、对门错位 ≥ 1.10、≥2 个不同面、>400㎡ 长边两端、`NeedsConnector` 喉道 = `OrientedRect`）；老矩形平面输出逐字节不变。**关键差异**：区域内凸叶往往只有**一条**走廊临街（旧 BSP 每间房被走廊从两三面包住），所以"≥2 门不同面"必须靠"房对房门 + 邻房已连通"来满足——4c 要先把房间邻接图建出来（`FindSharedEdge(room, room)` 重叠 ≥1.2m），按"到走廊的距离层数"选第二扇门，禁止两道门开向同一间房；孤立凸叶（既无走廊临街也无邻房）直接并入邻叶，不许降级成"单门房"。
+**4d 切换 + 调审计** — `FloorSpec.ZoneDriven = true`：`FloorGenerator.Build` 在 `AddColumns` 之后走 `ZonePartition.Split` → `ZoneConnect.Carve` → `ZoneFill.Fill`，跳过 `AddZones / SplitNode / EmitCorridorBand`；`FloorValidator:52` 改 `StampSpace`；重生成 `audit-seeds-1-20.txt`（单独 commit）；目标 `OverlongCorridors = 0`、`MissingSideExits = 0`、`DeadEndCorridors = 0`、`RoomScale` 达标、非矩形率 ≥50%，并把 `plan.Zones` 四象限、`ZoneOrder`、`SplitNode`、`CorridorWidth(parent)` 一并删掉。**4d 允许改的旧断言**（必须在 commit message 里逐条写明原因）：`Rooms_NeverOverlapEachOther` / `Rooms_NeverOverlapCorridorsCoreOrStairs` / `Generator_FillsMostOfTheFloorWithRooms` 三条目前用 `Rect.Overlaps`（AABB）——旋转房间的 AABB 必然互相压，要换成多边形口径（`PolyGeom.IntersectConvex` 面积 ≤1e-3）；`LevelAudit` 里 `DoorTargetValid` 的"距 Rect ≤3m"同样改 Outline 距离。**不许**借 4d 把规则类断言放宽（角距 / 对门错位 / 双面门 / 中位面积 / 覆盖率下限）。
 
 `ZoneStopPBias` / `ZoneMinAreaScale` 那套按 Theme 的系数在 4a 删掉（面积区间已在 `FloorGrammar` 里）。`SlicePlanner` / `ExtractionPlan` 里用 `Rect` 的地方这一期不改，AABB 近似可接受。
 
@@ -233,6 +233,7 @@ WP4 不能一次切换：几何、门、走廊切段三件事任何一件没跟�
 
 ## 4. 每包验收流程
 
+0. **编译门（先于一切）**：跑测试前确认测试日志里没有 `error CS`；XML 的 `total` 必须等于"基线 + 本包新增测试数"，否则说明用了旧程序集（Unity 在编译失败时会继续用缓存的 DLL，测试照样全绿）。我复跑时也一样查这两条。
 1. 工人自测：全量 EditMode（`Tuanjie.exe -batchmode -projectPath game -runTests -testPlatform EditMode -testResults <绝对路径> -logFile <路径>`，不带 `-quit`，约 10 分钟），报 XML 的 `testcasecount` / `result`
 2. 架构验收（我）：读 diff；重跑 EditMode；`FloorLab` 出 seed 1 / 7 / 42 三张平面图；跑 20 seed 的 `LevelAudit` + `SightlineAudit` + `RoomScale` + 非矩形率统计
 3. **打回标准**：任一规则类测试挂；任一审计退化；非矩形率不达标；区域图不连通 / 有死胡同区域；用了 `UnityEngine.Random`；动了 §5 禁区；改了 fixture
