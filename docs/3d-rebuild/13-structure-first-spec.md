@@ -1,6 +1,6 @@
 # 13 · 生成器骨架重构规格（区域先行 / 非轴对齐）
 
-状态：**草案 v2，待拍板**  日期：2026-11-28  前置：00/02/05/06/11
+状态：**v3，WP1–WP3d 与 WP4a/4b/4c/4e 已落地（2026-11-29 提交 `b00920b`）；WP4d 主路径切换与 WP5/WP6 未做**  日期：2026-11-28 / v3 2026-11-29  前置：00/02/05/06/11
 
 > v2 变更：按用户 2026-11-28 的纠正，组织原则从"斜向主脊"改为**"先划大区域 → 每区各自生成 → 区域间合理连通"**。主脊 / 环不再是显式概念，而是区域边界走廊网的副产品。
 
@@ -64,6 +64,8 @@
 依赖：**WP1 → WP2 → WP3 → WP4 → WP5 → WP6**。WP1 / WP2 可并行。每包独立提交、独立验收。
 
 概念上顺序是"划区域 → 区域内生成 → 区域间连通"；**实现上边界走廊要在 WP4 之前先占位**（WP3 末尾），否则会把贴边的房间切烂。
+
+进度（2026-11-29）：WP1 ✅、WP2 ✅、WP3/WP3d ✅、WP4a `ZoneFill` ✅、4b `CorridorSlicer` ✅、4c `PolyDoorPolicy` ✅、4e `PolyWallBuilder` + `FloorGeometry.UsePolyWalls` ✅、区域管线入口 `ZonePlanBuilder.Build(seed)` ✅（`spec.ZoneDriven = true`，`ZoneAxonRender` 与测试已用它出图/验收）。**未做**：4d 把 `FloorGenerator.Build` 主路径切到区域管线并重生成 `audit-seeds-1-20.txt`、WP5（`RoomDoorPolicy`/`CorridorBreaks` 收尾）、WP6（共线墙聚类与清理）。
 
 ### WP1 几何原语（新增 `LevelGen/PolyGeom.cs`，纯函数，零行为变化）
 

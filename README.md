@@ -1,10 +1,10 @@
 # ESCAPE FROM WORK
 
-办公题材第一人称搜打撤（extraction shooter，PvPvE）。一栋 50 层的程序化企业巨构：进楼 → 搜刮 → 交战 → 撤离，或者赌一把继续下坠。
+办公题材第一人称搜打撤（extraction shooter，PvPvE）。一栋程序化的企业巨构（楼层号取真实随机号，**不设楼层总数**；一局固定 4 层）：进楼 → 搜刮 → 交战 → 撤离。
 
 - 引擎：团结引擎 1.11.1（基座 Unity 2022.3.62t18）+ URP 14.2.0-t1
 - 平台：Windows PC（单机优先，联机预留）
-- 当前阶段：**M1 生成器 + 运行时四层已打通**（固定 4 层 / 每层 30–33k㎡ / 两端出生对端撤离）；生成器骨架重构（区域先行、非轴对齐）正在 WP4；规则层与对局规则（`Rules` + `RaidSession`）已完成，M2 战斗、M3 搜打撤的 UI/容器/存档待做
+- 当前阶段：**M1 生成器 + 运行时四层已打通**（固定 4 层 / 每层 30–33k㎡ / 两端出生对端撤离）；生成器骨架重构（区域先行、非轴对齐）已到 WP4a–4e，新管线 `ZonePlanBuilder` 能出图，主路径未切（4d）；规则层与对局规则（`Rules` + `RaidSession`）已完成，M2 战斗、M3 搜打撤的 UI/容器/存档待做
 
 ## 仓库结构
 
@@ -30,14 +30,14 @@ docs/archive/                过期参考资料（AI 3D 生成，已被 10 取�
 
 ## 测试
 
-```bash
-"<团结安装目录>/2022.3.62t18/Editor/Tuanjie.exe" -batchmode \
-  -projectPath "<repo>/game" -runTests -testPlatform EditMode \
-  -testResults "<repo>/game/TestResults/editmode.xml" -logFile editmode.log
+```powershell
+$exe = "F:\Workspace\UNITY\2022.3.62t18\Editor\Tuanjie.exe"   # 按本机安装位置替换
+$args = '-batchmode -projectPath "F:\Workspace\ESCAPE FROM WORK\game" -runTests -testPlatform EditMode -testResults "<repo>\game\TestResults\editmode.xml" -logFile "<repo>\editmode.log"'
+Start-Process -FilePath $exe -ArgumentList $args -Wait
 ```
 
-路径按本机安装位置替换（例如 `F:\Workspace\UNITY\2022.3.62t18\Editor\Tuanjie.exe`）。
-注意：`-runTests` **不能带 `-quit`**（会 exit 0 但不生成 XML）；同一工程同时只允许一个编辑器实例；测试完等 `Tuanjie` 进程退出再读 XML。
+`Start-Process -ArgumentList @(...)` 会把含空格的路径拆开（报 `Couldn't set project path to: ...F:/Workspace/ESCAPE`），所以上面把整条参数拼成一个带引号的字符串。
+注意：`-runTests` **不能带 `-quit`**（会 exit 0 但不生成 XML）；同一工程同时只允许一个编辑器实例；测试完等 `Tuanjie` 进程退出、`game\Temp\TuanjieLockfile` 消失再读 XML；batchmode 启动可能被 licensing 卡 5–6 分钟（日志冻结但 CPU 在跑，属正常）。
 当前基线：**EditMode 553 条、PlayMode 4 条，全绿**（2026-11-29 实测；改生成器任何规则前先跑一遍当基线）。
 
 ## 代码地图（`game/Assets/_Project/Scripts/`）

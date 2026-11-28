@@ -30,7 +30,7 @@
 **R8 环路校验已完成**（2026-11-27）：`LoopInjector` 量化了环数（实测 49–69，是"房间数/12"下限的 5–6 倍），`Apply` 在达标时零改动，只保留"低于下限时补门"的保险。
 **R9（标识牌）/ R10（体检器接回归）/ R11（竖向连接系统 + 两端撤离）已完成**（2026-11-27）：新增 `Signage.cs`/`SignageRenderer.cs`/`LevelAudit.cs`/`StairGraphPlan.cs`/`ExtractionPlan.cs` 与 4 个新测试文件；EditMode **207/207 全绿**（`game/TestResults/t1-t13-r9-full-fix4-20261127.xml`）。运行时多楼层（T3）已于 2026-11-28 打通，见下一条。
 **T3 运行时四层已完成**（2026-11-28）：`TowerRuntime` 把 `RaidPlan` 的 4 层按 4.2m 标高叠放，E/Q 在核心筒切层，NavMesh 按层偏移（`NavMesh.AddNavMeshData(data, Vector3.up*LevelY, identity)`），`TowerTest.unity` + `-towerCapture` 出包验证四层 0.52–0.58s/层、exit 0；详见 [11](11-todo-handover.md) §10.6。
-**规则层与对局规则已完成**（2026-11-29，WP-R1/R2，[14](14-rules-and-run-state.md)）：纯 C# `Rules/`（伤害矩阵、弹道、倒地/救援、`ItemDb`+`GridInventory`、`LootRoller`、`RunState` 对局总装）+ `Gameplay/Raid/RaidSession`（`RaidPlan` → 撤离可用性/可见性、读条、拉闸、电梯卡、结局）、`PlayerVitals`、`UI/RaidHud`；新增 EditMode 57 条、PlayMode 2 条，全量 **553 / 553** 全绿。生成器骨架重构（[13](13-structure-first-spec.md)）正在进行 WP4。
+**规则层与对局规则已完成**（2026-11-29，WP-R1/R2，[14](14-rules-and-run-state.md)）：纯 C# `Rules/`（伤害矩阵、弹道、倒地/救援、`ItemDb`+`GridInventory`、`LootRoller`、`RunState` 对局总装）+ `Gameplay/Raid/RaidSession`（`RaidPlan` → 撤离可用性/可见性、读条、拉闸、电梯卡、结局）、`PlayerVitals`、`UI/RaidHud`；新增 EditMode 57 条、PlayMode 2 条，全量 **553 / 553** 全绿。生成器骨架重构（[13](13-structure-first-spec.md)）已到 WP4a/4b/4c/4e（新管线 `ZonePlanBuilder` 可出图），主路径切换（4d）与 WP5/WP6 未做。
 **M1 美术/分区这批已完成**（2026-11-27 晚，commit `1c8e5a9`）：家具躺平修复（13 个 Z-up FBX 的导入 −90° X 校正被 `BuildPrefab` 清零；改成空根 + `Visual` 子节点保留旋转）、贴墙朝向按真实墙面给 yaw（`PropPlacement.Yaw` + `PropCatalog.Entry.YawOffset`，`PropFacingTests`）、房间按 `FacilityProfile` 铺设施面层（21 套 + 每房地板/1.02m 墙裙，`RoomFinishTests`）、Blender 道具 41 → 82 件（`PropCatalog` 82 prefab / 96 条含别名）；EditMode **220/220 全绿**（`game/TestResults/editmode-20261127-props.xml`）。
 
 ---
@@ -116,7 +116,7 @@ cd "F:/Workspace/ESCAPE FROM WORK/tools/plan-proto"
 | `LevelGen/StairGraphPlan.cs` | 338 | **R11 竖向连接**：6 条独立单层楼梯（2 per pair）、16 个楼梯口（4/层，F1/F4 边界封死口补足）、电梯逐层对齐 |
 | `LevelGen/ExtractionPlan.cs` | 413 | **R11 两端撤离**：每层 2 点共 8 点、每端 4 点不通用、2 个闸点房（F2/F3）、电梯交通卡、最后 3 分钟关 1 个免费点 |
 
-**生成器骨架重构（2026-11-28/29，[13](13-structure-first-spec.md)，仍在 WP4）**
+**生成器骨架重构（2026-11-28/29，[13](13-structure-first-spec.md)，WP4a–4e 已落地，4d 主路径未切）**
 
 | 文件 | 职责 |
 |---|---|
@@ -343,7 +343,7 @@ R8 已完成，落地方式（结论与 R8 计划里写的不一样，按实测�
 
 **单层生成器 R1–R11 全部完成**：外廓多边形化；门数规则；走廊 28m 站 + 门斗 + 并行服务廊（最长直线视线 30–38m）；面积按真实轮廓 + 房间用途（中位 100–123㎡）；设施语法库（18 类 × 7 主题 + 82 个 Blender 道具）；**固定 4 层、30–33k㎡、F1/F4 21–22%、F2/F3 26–28%**；**6 条独立单层楼梯 + 逐层电梯 + 每层 4 楼梯口**；**每层 2 撤离点共 8 点、每端 4 点不通用 + 2 闸点房 + 电梯卡 + 最后 3 分钟关点**；**五类标识牌 + 动态楼层房号 + 真实疏散图（YOU ARE HERE）**；**体检器进回归**（走廊 30m / 侧出口 / 死路 / 房间挂接 / 环数 / 切片视线）。EditMode 当时 **207/207 全绿**（`t1-t13-r9-full-fix4-20261127.xml`），已提交 `a9d20d5`。
 
-**2026-11-28/29 之后**：T3 运行时四层已打通（`TowerRuntime`），规则层与对局规则已成篇（`Rules/` + `Gameplay/Raid/`，57 条 EditMode + 2 条 PlayMode），生成器骨架重构（区域先行 / 非轴对齐）正在 WP4；当前全量 EditMode **553 项**（`game/TestResults/wp4c.xml`，552 通过 1 跳过），PlayMode 4 项。
+**2026-11-28/29 之后**：T3 运行时四层已打通（`TowerRuntime`），规则层与对局规则已成篇（`Rules/` + `Gameplay/Raid/`，57 条 EditMode + 2 条 PlayMode），生成器骨架重构（区域先行 / 非轴对齐）已到 WP4a–4e（`ZonePlanBuilder` 可出图，主路径未切）；当前全量 EditMode **553 项**（`game/TestResults/wp4c.xml`，552 通过 1 跳过），PlayMode 4 项。
 
 接下来是玩法面与表现：**T4**（MapHud 楼层条 / 拉闸房可见性 / 本端撤离点门控）→ **T15**（搜刮容器与交互）→ **T16**（背包 UI）→ **T17**（仓库/存档/死亡结算）→ T5（per-room 材质槽）；同时按用户试玩反馈打磨视觉（墙面拉丝/偏暗/道具材质）。
 

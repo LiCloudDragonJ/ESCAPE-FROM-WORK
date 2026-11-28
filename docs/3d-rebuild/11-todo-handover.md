@@ -8,7 +8,7 @@
 
 ## 0. 一分钟结论
 
-- **2026-11-29 更新**：M1 主线收口——生成器 R1–R11、**T3 运行时四层**（`TowerRuntime`，见 §10.6）、**规则层与对局规则**（`Rules/` + `Raid/RaidSession`，WP-R1/R2，见 §10.7 与 [14](14-rules-and-run-state.md)）都已完成；全量 EditMode **553** / PlayMode **4** 全绿。生成器骨架重构（[13](13-structure-first-spec.md)）在 WP4，仍在动，动它就别同时改玩法与文档里的生成器口径。
+- **2026-11-29 更新**：M1 主线收口——生成器 R1–R11、**T3 运行时四层**（`TowerRuntime`，见 §10.6）、**规则层与对局规则**（`Rules/` + `Raid/RaidSession`，WP-R1/R2，见 §10.7 与 [14](14-rules-and-run-state.md)）都已完成；全量 EditMode **553** / PlayMode **4** 全绿。生成器骨架重构（[13](13-structure-first-spec.md)）已落到 WP4a/4b/4c/4e（新管线 `ZonePlanBuilder` 可出图），**4d 主路径切换与 WP5/WP6 未做**；动它之前先看 13 的进度行，别同时改玩法与文档里的生成器口径。
 - M1 仍剩的是**性能与美术收尾**，不挡玩法：60fps/灯池实测（T7，本机 9800X3D + 4070TiS 可直接跑）、灰盒道具补齐（T8）、分块 LOD + 每块 NavMesh（T9）、多边形化第 3–4 步（T10）、材质槽接渲染（T5）。
 - **现在最值钱的是 M3 的玩法面**：T4（MapHud 按 02 §5.5 揭示规则）、T15（搜刮容器与交互）、T16（背包 UI 接 `GridInventory`）、T17（存档 / 仓库 / 死亡结算）。规则层已经把可调参数、可用性/可见性和结算口径都定好了，接 UI 与场景即可。
 - **2026-11-27 已定稿**（06 §8.1 结构 5 项 + §8.2 细节 9 项 + §8.4 第三轮 15 项 = 三轮 29 项）：不设楼层总数、**每局固定 4 层**、单局 30 分钟、**最多 16 人 = 4–6 队（含 AI 队）× 每队 1–4 人、真人 ≥8 开局**、**两端出生对端撤离**、**每对相邻层 2 条单层楼梯 + 中心电梯**、取消深度=难度、TTK 按护甲 × 子弹、封死只做围挡+封锁带、AI ≤4、允许单/双排、楼层号取真实随机号、Boss 每层 20%、价值梯度保留（只影响价值场）、同 buildingSeed 跨局复用同楼、死胡同 ≤8%、撤离点按 02 §5.5 揭示。**剩余待定**（06 §8.3）：经济数值、首发武器清单、AI 难度分档、美术采购、200×160 确认、Boss 战斗形式/掉落、TTK 数值。
@@ -299,5 +299,5 @@ Start-Process -FilePath $exe -ArgumentList '-batchmode -projectPath "F:\Workspac
 3. 先跑 §10.1 的 EditMode 当基线（2026-11-29 起是 **553** 条、PlayMode 4 条，全绿）。batchmode 启动阶段可能被 licensing 卡 5–6 分钟（日志不动、CPU 仍涨），别以为卡死；等 `Tuanjie` 进程退出再读 XML。
 4. 下一步按 **T4（MapHud 新规则）→ T15（搜刮容器）→ T16（背包 UI）→ T17（存档/仓库/结算）**；T7（60fps 实测）/T9（LOD+每块 NavMesh）需要高性能机（本机 9800X3D + 4070TiS 可做），T10（多边形化）与 T12（战斗原型）按需穿插。每完成一项在 §1 表里改状态并提交（commit message 沿用 `生成器(Rx): ...` / `运行时: ...` / `文档: ...` 风格）。
 5. 06 已定稿（§8.1/§8.2/§8.4 共 29 项）；剩余待定见 06 §8.3，未定前不要改「经济数值 / 首发武器 / AI 难度分档 / Boss 战斗形式」相关实现。
-6. 13 号那条生成器重构线在 WP4，会频繁动 `LevelGen/FloorTypes.cs`、`FloorGeometry.cs`、`SurveyCapture.cs` 与生成器测试——接手玩法/UI 的人优先避开这些文件，动 `FloorPlan` 字段前先 `git status` 看对方有没有未提交改动。
+6. 13 号那条生成器重构线已到 WP4a/4b/4c/4e（`ZoneFill` / `CorridorSlicer` / `PolyDoorPolicy` / `PolyWallBuilder` + `ZonePlanBuilder`），仍未切主路径（4d），会频繁动 `LevelGen/FloorTypes.cs`、`FloorGeometry.cs`、`SurveyCapture.cs` 与生成器测试——接手玩法/UI 的人优先避开这些文件，动 `FloorPlan` 字段前先 `git status` 看有没有未提交改动。
 7. 本轮踩过的坑：改完 `.cs` 必须 touch（编辑器会跑旧 DLL）；测试前先确认没有残留 `Tuanjie` 进程（否则报 "Project folder or disk is read only" / `HandleProjectAlreadyOpenInAnotherInstance` 直接崩）；日志常是无效 UTF8，用 `Select-String` 取行；PowerShell 用 `Start-Process -ArgumentList` 传含空格的工程路径会被拆坏，要拼成一整条带引号的字符串再传。

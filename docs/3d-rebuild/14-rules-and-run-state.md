@@ -1,8 +1,8 @@
 # 14 · 规则层与对局规则（Rules / RunState）工作包
 
-状态：**v1，待开工**  日期：2026-11-28  前置：00 §硬核度、01 §3/§10/§13、03 M2/M3、06 §2.3/§4.2/§8、07 §6/§9、11
+状态：**v2，R1 / R2 已完成并提交（2026-11-29）**  日期：2026-11-28 起  前置：00 §硬核度、01 §3/§10/§13、03 M2/M3、06 §2.3/§4.2/§8、07 §6/§9、11
 分工：构思 = GLM（本文）｜开工 = **DeepSeek**｜验收 = **Kimi K3.1 Pro**（§7）｜返工 = GLM
-并行约束：另一会话正在 `LevelGen/` 做 13 号骨架重构（WP4 `ZoneFill` / `CorridorSlicer`，`FloorTypes.cs` 有未提交改动）。**本包零接触生成器**，禁区见 §3.4。
+并行约束（已解除）：开工时另一会话正在 `LevelGen/` 做 13 号骨架重构（WP4 `ZoneFill` / `CorridorSlicer`）。本包**零接触生成器**，禁区见 §3.4；那批 WP4 改动已在 `b00920b` 一并入库。
 
 ---
 
@@ -455,9 +455,10 @@ Select-String -Path build\rules-editmode.log -Pattern 'error CS'
 
 ---
 
-## 8. 实现现状（DeepSeek 收工时填；Kimi 核对）
+## 8. 实现现状（收工记录）
 
 - 开工快照：HEAD `f161b8c`（比本文写作时的 `9163bbf` 又推进了一次，另一会话已提交过）；快照文件 `%TEMP%\efw-rules\baseline-head.txt`、`baseline-status.txt`、`baseline-diffstat.txt`
+- 提交：`c948128`（规则层 10 文件 + 57 条 EditMode + 本文）、`0098f92`（R2 接入 6 文件 + 既有文件小改）；已推送 `origin/main`（`d33b709`，`git ls-remote` 核对一致）
 - 基线 EditMode：`testcasecount = 418`，`result = Passed`（417 通过 / 0 失败 / 1 跳过），时间 `2026-11-28 23:49:56`，来源 `game/TestResults/wp4a-cal3.xml`（另一会话的实跑，本包未自起一次干净基线）
 - R1 全绿门：`testcasecount = 475`（= 418 + 57 条新增），`result = Passed`（474 通过 / 1 跳过 / 0 失败），`%TEMP%\efw-rules\efw-r1-full.xml`，`00:03:39 → 00:13:55`
 - R2 后（第一次复核）：EditMode `testcasecount = 502` / `passed = 484` / `failed = 17` / `skipped = 1`，`%TEMP%\efw-rules\efw-final-editmode.xml`，`00:23:33 → 00:33:49`；17 条红的全部属于另一会话当时未完成的生成器测试（`EveryZoneHasExactlyOneMainCorridor` / `NormalRooms_*` / `ZoneCorridorShareStaysInBudget` / `AreaHistogram_*` / `Fill_*`），本包 475 条 0 失败
@@ -469,7 +470,7 @@ Select-String -Path build\rules-editmode.log -Pattern 'error CS'
   - R2：`Gameplay/Raid/RaidSession.cs` 260、`Gameplay/Raid/ExtractionChannel.cs` 89、`Gameplay/Raid/GateSwitch.cs` 60、`Gameplay/Player/PlayerVitals.cs` 61、`UI/RaidHud.cs` 210
   - 测试：`DamageModelTests.cs` 123、`BallisticsTests.cs` 39、`VitalsModelTests.cs` 103、`GridInventoryTests.cs` 134、`LootRollerTests.cs` 91、`RunStateTests.cs` 393、`RaidSessionSmokeTests.cs` 88
 - 既有文件改动（`git diff --numstat`）：`TowerRuntime.cs` +9/−6、`HitscanWeapon.cs` +3/−0、`FirstPersonController.cs` +3/−1、`Tests.EditMode.asmdef` +1/−0、`Tests.PlayMode.asmdef` +2/−0、`Gameplay.asmdef` +1/−0、`UI.asmdef` +1/−0
-- 编辑器行尾改写（未处理，待提交前统一还原）：无——本次几次编辑器会话都没有改写 `URP-HighFidelity-Renderer.asset` / `ShaderGraphSettings.asset` / `.mat`，`git status` 里没有这些文件
+- 编辑器行尾改写：无——几次编辑器会话都没有改写 `URP-HighFidelity-Renderer.asset` / `ShaderGraphSettings.asset` / `.mat`，`git status` 里始终没有这些文件
 - 未做 / 已知缺陷 / 对 §5 的偏离（含理由）：
   1. `RaidEvent` 实现为 `struct`（§5 写作"事件"未定类型）：Tick 内零分配需要值类型，且文案必须提前生成。
   2. `RunState` 的所有事件文案在构造 / `AddMember` 时预生成，`Tick` 内不拼字符串；`Events` 容量 64，满了只回调不入列表（`Tick_DoesNotAllocate` 用 `GC.GetAllocatedBytesForCurrentThread` 验证）。
