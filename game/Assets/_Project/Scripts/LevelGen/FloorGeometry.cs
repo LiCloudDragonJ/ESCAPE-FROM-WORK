@@ -96,6 +96,13 @@ namespace EscapeFromWork.LevelGen
         public const float DoorHeight = 2.1f;
         public const float EyeHeight = 1.62f;
 
+        /// <summary>
+        /// White-box switch (WP4e-1): when true the interior walls are emitted from the polygon
+        /// outlines by <see cref="PolyWallBuilder"/> instead of the axis-aligned span pass.
+        /// Off by default — the shell, slivers and void fill are untouched either way.
+        /// </summary>
+        public static bool UsePolyWalls;
+
         const float MinSegment = 0.12f;
 
         public class MeshAccum
@@ -451,7 +458,8 @@ namespace EscapeFromWork.LevelGen
             // ---- outer shell and interior walls with door openings --------------------
             boxes.Clear();
             CollectShellBoxes(plan, boxes);
-            CollectWallBoxes(plan, boxes);
+            if (UsePolyWalls) PolyWallBuilder.Collect(plan, boxes);
+            else CollectWallBoxes(plan, boxes);
             FillWallSlivers(plan, boxes);
             List<BoxSpec> wallBoxes = new List<BoxSpec>(boxes);
             AddBoxes(wall, boxes);
@@ -611,48 +619,34 @@ namespace EscapeFromWork.LevelGen
             // get stuck in (the "无意义空腔 / 死胡同" report). Rasterising keeps this O(area) instead
             // of O(cells × rects); at 0.2 m the leftover sliver at a rect border is invisible.
             bool[] walkable = new bool[cols * rows];
-            for (int i = 0; i < plan.Rooms.Count; i++) Rasterise(walkable, cols, rows, cell, plan.Rooms[i].Rect, 0f);
-            for (int i = 0; i < plan.Corridors.Count; i++) Rasterise(walkable, cols, rows, cell, plan.Corridors[i].Rect, 0f);
-            for (int i = 0; i < plan.Stairs.Count; i++) Rasterise(walkable, cols, rows, cell, plan.Stairs[i], 0f);
-            if (plan.Core.W > 0f) Rasterise(walkable, cols, rows, cell, plan.Core, 0f);
-            for (int i = 0; i < plan.SpawnZones.Count; i++) Rasterise(walkable, cols, rows, cell, plan.SpawnZones[i], 0f);
-            if (wallBoxes != null)
+            if (UsePolyWalls)
             {
-                for (int i = 0; i < wallBoxes.Count; i++)
+                // WP4e-2: polygon walkable mask — a 45° room must be walkable as its outline, not as
+                // its AABB, otherwise the four corner triangles inside the AABB turn into solid mass
+                // and the room reads as a diamond sitting in a square hole.
+                RasterisePolyWalkable(walkable, cols, rows, cell, plan, wallBoxes);
+            }
+            else
+            {
+                for (int i = 0; i < plan.Rooms.Count; i++) Rasterise(walkable, cols, rows, cell, plan.Rooms[i].Rect, 0f);
+                for (int i = 0; i < plan.Corridors.Count; i++) Rasterise(walkable, cols, rows, cell, plan.Corridors[i].Rect, 0f);
+                for (int i = 0; i < plan.Stairs.Count; i++) Rasterise(walkable, cols, rows, cell, plan.Stairs[i], 0f);
+                if (plan.Core.W > 0f) Rasterise(walkable, cols, rows, cell, plan.Core, 0f);
+                for (int i = 0; i < plan.SpawnZones.Count; i++) Rasterise(walkable, cols, rows, cell, plan.SpawnZones[i], 0f);
+                if (wallBoxes != null)
                 {
-                    BoxSpec w = wallBoxes[i];
-                    RectF footprint = new RectF(w.Center.x - w.Size.x * 0.5f, w.Center.z - w.Size.z * 0.5f, w.Size.x, w.Size.z);
-                    Rasterise(walkable, cols, rows, cell, footprint, 0f);
+                    for (int i = 0; i < wallBoxes.Count; i++)
+                    {
+                        BoxSpec w = wallBoxes[i];
+                        RectF footprint = new RectF(w.Center.x - w.Size.x * 0.5f, w.Center.z - w.Size.z * 0.5f, w.Size.x, w.Size.z);
+                        Rasterise(walkable, cols, rows, cell, footprint, 0f);
+                    }
                 }
             }
 
             // Outside the envelope is open air, not hidden structure: only fill cells that are
             // actually inside the floor plate, otherwise the notches get bricked back up.
-            bool[] inside = new bool[cols * rows];
-            if (plan.Envelope != null && plan.Envelope.Pieces != null)
-            {
-                for (int k = 0; k < plan.Envelope.Pieces.Count; k++)
-                {
-                    Vector2[] piece = plan.Envelope.Pieces[k];
-                    RectF pb = FloorEnvelope.BoundsOf(piece);
-                    int x0 = Mathf.Max(0, Mathf.FloorToInt(pb.X / cell));
-                    int x1 = Mathf.Min(cols, Mathf.CeilToInt(pb.XMax / cell));
-                    int y0 = Mathf.Max(0, Mathf.FloorToInt(pb.Y / cell));
-                    int y1 = Mathf.Min(rows, Mathf.CeilToInt(pb.YMax / cell));
-                    for (int y = y0; y < y1; y++)
-                    {
-                        for (int x = x0; x < x1; x++)
-                        {
-                            Vector2 c = new Vector2((x + 0.5f) * cell, (y + 0.5f) * cell);
-                            if (FloorEnvelope.Contains(piece, c)) inside[y * cols + x] = true;
-                        }
-                    }
-                }
-            }
-            else
-            {
-                for (int i = 0; i < inside.Length; i++) inside[i] = true;
-            }
+            bool[] inside = BuildInsideMask(plan, cols, rows, cell);
 
             bool[] solid = new bool[cols * rows];
             for (int i = 0; i < solid.Length; i++) solid[i] = inside[i] && !walkable[i];
@@ -684,6 +678,195 @@ namespace EscapeFromWork.LevelGen
                 for (int k = 0; k < finished.Count; k++) open.Remove(finished[k]);
             }
             foreach (KeyValuePair<long, int[]> pair in open) EmitVoid(boxes, pair.Value, cell, width, depth);
+        }
+
+        /// <summary>
+        /// WP4e-2 diagnostic: counts the cells the polygon walkable mask claims at 0.2 m resolution.
+        /// <paramref name="walkCells"/> is the walkable cell count, <paramref name="solidCells"/>
+        /// the cells that are inside the floor plate but not walkable (the ones solid mass fills).
+        /// Deliberately ignores <see cref="UsePolyWalls"/>: it always measures the polygon path, so a
+        /// test can compare it with the rect path without flipping the global switch.
+        /// </summary>
+        public static void CollectPolyVoidProbe(FloorPlan plan, out int walkCells, out int solidCells)
+        {
+            walkCells = 0;
+            solidCells = 0;
+            if (plan == null || plan.Bounds.W <= 0f || plan.Bounds.H <= 0f) return;
+            const float cell = 0.2f;
+            int cols = Mathf.Max(1, Mathf.CeilToInt(plan.Bounds.W / cell));
+            int rows = Mathf.Max(1, Mathf.CeilToInt(plan.Bounds.H / cell));
+            bool[] walkable = new bool[cols * rows];
+            RasterisePolyWalkable(walkable, cols, rows, cell, plan, null);
+            bool[] inside = BuildInsideMask(plan, cols, rows, cell);
+            for (int i = 0; i < walkable.Length; i++)
+            {
+                if (walkable[i]) walkCells++;
+                else if (inside[i]) solidCells++;
+            }
+        }
+
+        /// <summary>
+        /// WP4e-2: polygon walkable mask. The rect masks assume every space is an axis-aligned
+        /// rectangle, so a 45° room is walkable over its whole AABB: the solid mass then either
+        /// bricks the room's own corners or leaves walk-in pockets behind its walls (a diamond
+        /// wedged into a square hole). Each space is rasterised from its outline here; the envelope
+        /// still decides what counts as inside the floor plate, and stairs/core/spawn pads are
+        /// axis-aligned by construction, so they keep the rect rasteriser.
+        /// </summary>
+        static void RasterisePolyWalkable(bool[] grid, int cols, int rows, float cell, FloorPlan plan, List<BoxSpec> wallBoxes)
+        {
+            if (plan.Rooms != null)
+            {
+                for (int i = 0; i < plan.Rooms.Count; i++)
+                    RasterisePolyRing(grid, cols, rows, cell, SpaceOutline(plan.Rooms[i].Outline, plan.Rooms[i].Rect));
+            }
+            if (plan.Corridors != null)
+            {
+                for (int i = 0; i < plan.Corridors.Count; i++)
+                    RasterisePolyRing(grid, cols, rows, cell, SpaceOutline(plan.Corridors[i].Outline, plan.Corridors[i].Rect));
+            }
+            if (plan.Stairs != null)
+            {
+                for (int i = 0; i < plan.Stairs.Count; i++) Rasterise(grid, cols, rows, cell, plan.Stairs[i], 0f);
+            }
+            if (plan.Core.W > 0f) Rasterise(grid, cols, rows, cell, plan.Core, 0f);
+            if (plan.SpawnZones != null)
+            {
+                for (int i = 0; i < plan.SpawnZones.Count; i++) Rasterise(grid, cols, rows, cell, plan.SpawnZones[i], 0f);
+            }
+            // Wall bodies are free to be rotated under the polygon path, so their footprint is an
+            // oriented box, not an AABB.
+            if (wallBoxes != null)
+            {
+                for (int i = 0; i < wallBoxes.Count; i++) RasteriseRotatedBox(grid, cols, rows, cell, wallBoxes[i]);
+            }
+        }
+
+        /// <summary>A space's footprint: its outline when the generator produced one, else its rect.</summary>
+        static Vector2[] SpaceOutline(Vector2[] outline, RectF rect)
+        {
+            if (outline != null && outline.Length >= 3) return outline;
+            if (rect.W <= 0f || rect.H <= 0f) return null;
+            return PolyGeom.RectPoly(rect);
+        }
+
+        /// <summary>
+        /// Marks every cell the polygon covers. A cell whose centre is inside counts, and so does a
+        /// cell the outline merely clips: half a cell of slack there keeps the solid mass from
+        /// poking into the room (the wall body already owns that strip), and it costs nothing because
+        /// the cells under a wall are walkable through the wall footprint anyway.
+        /// </summary>
+        static void RasterisePolyRing(bool[] grid, int cols, int rows, float cell, Vector2[] ring)
+        {
+            if (grid == null || ring == null || ring.Length < 3) return;
+            RectF b = PolyGeom.BoundsOf(ring);
+            int x0 = Mathf.Max(0, Mathf.FloorToInt(b.X / cell) - 1);
+            int x1 = Mathf.Min(cols, Mathf.CeilToInt(b.XMax / cell) + 1);
+            int y0 = Mathf.Max(0, Mathf.FloorToInt(b.Y / cell) - 1);
+            int y1 = Mathf.Min(rows, Mathf.CeilToInt(b.YMax / cell) + 1);
+            float half = cell * 0.5f - 0.001f;
+            for (int y = y0; y < y1; y++)
+            {
+                float cz = (y + 0.5f) * cell;
+                for (int x = x0; x < x1; x++)
+                {
+                    int index = y * cols + x;
+                    if (grid[index]) continue;
+                    float cx = (x + 0.5f) * cell;
+                    if (PolyGeom.Contains(ring, new Vector2(cx, cz)) || CellCutsRing(ring, cx, cz, half)) grid[index] = true;
+                }
+            }
+        }
+
+        /// <summary>True when any outline edge crosses or enters the cell centred on (cx, cz).</summary>
+        static bool CellCutsRing(Vector2[] ring, float cx, float cz, float half)
+        {
+            float minX = cx - half, maxX = cx + half;
+            float minZ = cz - half, maxZ = cz + half;
+            for (int i = 0; i < ring.Length; i++)
+            {
+                Vector2 a = ring[i];
+                Vector2 b = ring[(i + 1) % ring.Length];
+                if (SegmentHitsRect(a, b, minX, minZ, maxX, maxZ)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Segment / axis-aligned rect overlap by Liang–Barsky clipping.</summary>
+        static bool SegmentHitsRect(Vector2 a, Vector2 b, float minX, float minZ, float maxX, float maxZ)
+        {
+            float t0 = 0f, t1 = 1f;
+            if (!ClipSlab(a.x, b.x - a.x, minX, maxX, ref t0, ref t1)) return false;
+            if (!ClipSlab(a.y, b.y - a.y, minZ, maxZ, ref t0, ref t1)) return false;
+            return t1 >= t0;
+        }
+
+        static bool ClipSlab(float origin, float delta, float lo, float hi, ref float t0, ref float t1)
+        {
+            if (Mathf.Abs(delta) < 1e-9f) return origin >= lo && origin <= hi;
+            float u0 = (lo - origin) / delta;
+            float u1 = (hi - origin) / delta;
+            if (u0 > u1) { float swap = u0; u0 = u1; u1 = swap; }
+            if (u0 > t0) t0 = u0;
+            if (u1 < t1) t1 = u1;
+            return t1 >= t0;
+        }
+
+        /// <summary>Marks the cells an oriented wall box covers (the rect path could assume yaw = 0).</summary>
+        static void RasteriseRotatedBox(bool[] grid, int cols, int rows, float cell, BoxSpec box)
+        {
+            float c = Mathf.Cos(box.Yaw), s = Mathf.Sin(box.Yaw);
+            float hx = box.Size.x * 0.5f, hz = box.Size.z * 0.5f;
+            float extentX = Mathf.Abs(c) * hx + Mathf.Abs(s) * hz;
+            float extentZ = Mathf.Abs(s) * hx + Mathf.Abs(c) * hz;
+            int x0 = Mathf.Max(0, Mathf.FloorToInt((box.Center.x - extentX) / cell) - 1);
+            int x1 = Mathf.Min(cols, Mathf.CeilToInt((box.Center.x + extentX) / cell) + 1);
+            int y0 = Mathf.Max(0, Mathf.FloorToInt((box.Center.z - extentZ) / cell) - 1);
+            int y1 = Mathf.Min(rows, Mathf.CeilToInt((box.Center.z + extentZ) / cell) + 1);
+            for (int y = y0; y < y1; y++)
+            {
+                float cz = (y + 0.5f) * cell;
+                for (int x = x0; x < x1; x++)
+                {
+                    float cx = (x + 0.5f) * cell;
+                    float u = cx - box.Center.x;
+                    float v = cz - box.Center.z;
+                    float dx = u * c - v * s;
+                    float dz = u * s + v * c;
+                    if (Mathf.Abs(dx) <= hx + 1e-3f && Mathf.Abs(dz) <= hz + 1e-3f) grid[y * cols + x] = true;
+                }
+            }
+        }
+
+        /// <summary>Cells whose centre lies inside the floor plate (the envelope's convex pieces).</summary>
+        static bool[] BuildInsideMask(FloorPlan plan, int cols, int rows, float cell)
+        {
+            bool[] inside = new bool[cols * rows];
+            if (plan.Envelope != null && plan.Envelope.Pieces != null)
+            {
+                for (int k = 0; k < plan.Envelope.Pieces.Count; k++)
+                {
+                    Vector2[] piece = plan.Envelope.Pieces[k];
+                    RectF pb = FloorEnvelope.BoundsOf(piece);
+                    int x0 = Mathf.Max(0, Mathf.FloorToInt(pb.X / cell));
+                    int x1 = Mathf.Min(cols, Mathf.CeilToInt(pb.XMax / cell));
+                    int y0 = Mathf.Max(0, Mathf.FloorToInt(pb.Y / cell));
+                    int y1 = Mathf.Min(rows, Mathf.CeilToInt(pb.YMax / cell));
+                    for (int y = y0; y < y1; y++)
+                    {
+                        for (int x = x0; x < x1; x++)
+                        {
+                            Vector2 c = new Vector2((x + 0.5f) * cell, (y + 0.5f) * cell);
+                            if (FloorEnvelope.Contains(piece, c)) inside[y * cols + x] = true;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                for (int i = 0; i < inside.Length; i++) inside[i] = true;
+            }
+            return inside;
         }
 
         static void Rasterise(bool[] grid, int cols, int rows, float cell, RectF rect, float inflate)

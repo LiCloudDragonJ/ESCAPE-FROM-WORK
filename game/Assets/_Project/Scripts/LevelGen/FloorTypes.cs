@@ -359,6 +359,14 @@ namespace EscapeFromWork.LevelGen
 
         /// <summary>R11：由 StairGraphPlan 下发本层全部真实/边界楼梯口；电梯核心仍跨层对齐。</summary>
         public bool UseStairGraph;
+
+        /// <summary>
+        /// WP4f：本层平面由区域管线（ZonePartition → ZoneConnect → ZoneFill）铺出来，
+        /// 旧 BSP 的 Rooms/Corridors 已作废。下游（门、掩体、踩点、小地图）拿到 Spec 后
+        /// 必须按区域几何走，不能再假设房间是轴对齐矩形网格。
+        /// </summary>
+        public bool ZoneDriven;
+
         public RectF CoreRect;
         public List<RectF> StairRects = new List<RectF>();
 

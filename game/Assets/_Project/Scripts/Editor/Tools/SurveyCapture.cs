@@ -110,6 +110,47 @@ namespace EscapeFromWork.EditorTools
             }
         }
 
+        /// <summary>
+        /// WP4c 预览：区域先行管线（Split → Carve → Fill）之后跑多边形门策略，平面图上白点就是门。
+        /// 只加新图（plan-N-doors.png），既有预览图/渲染路径不改。
+        /// </summary>
+        [MenuItem("Escape From Work/Survey/Capture Zone Doors")]
+        public static void CaptureZoneDoors()
+        {
+            System.IO.Directory.CreateDirectory(Path());
+            int[] seeds = { 1, 7, 42 };
+            for (int i = 0; i < seeds.Length; i++)
+            {
+                int seed = seeds[i];
+                FloorSpec spec = FloorSpec.Default(seed);
+                FloorPlan plan = FloorGenerator.Generate(spec);
+                plan.Rooms.Clear();
+                plan.Corridors.Clear();
+                plan.Landmarks.Clear();
+                plan.Extractions.Clear();
+                plan.ExtractionCandidates.Clear();
+                plan.SpawnZones.Clear();
+                plan.Props.Clear();
+                plan.Signs.Clear();
+
+                RaidThemePlan themes = RaidThemePlan.Draw(seed);
+                spec.RaidThemes = themes;
+                ZonePartition.Split(plan, spec, new System.Random(seed * 4517 + 97), themes);
+                ZoneConnect.Carve(plan, new System.Random(seed * 4517 + 97));
+                plan.Corridors.AddRange(plan.ZoneBoundaries);
+                ZoneFill.Fill(plan, spec, new System.Random(seed * 4517 + 97));
+
+                PolyDoorPolicy.DoorReport rep = PolyDoorPolicy.Apply(
+                    plan, plan.Spec, new System.Random(plan.Spec.Seed * 941 + 37));
+
+                Save(Path() + "plan-" + seed + "-doors.png", RenderPlan(plan, 2400, 1920));
+                Debug.Log(string.Format(
+                    "[SurveyZoneDoor] seed={0} rooms={1} corridors={2} doors={3} extra={4} loop={5} throats={6} risers={7} unreachable={8}",
+                    seed, plan.Rooms.Count, plan.Corridors.Count, rep.Doors, rep.ExtraDoors,
+                    rep.LoopDoors, rep.Throats, rep.RisersSkipped, rep.UnreachableRooms.Count));
+            }
+        }
+
         static string Path()
         {
             return System.IO.Path.GetFullPath(
