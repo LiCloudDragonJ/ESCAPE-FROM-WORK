@@ -210,6 +210,8 @@ keepOut（核心筒 / 楼梯）不许被切：任一侧若含 keepOut 中心，�
 
 stopP 表按 `FloorGrammar`；`ZoneStopPBias` / `ZoneMinAreaScale` 那套按 Theme 的系数删掉。`SlicePlanner` / `ExtractionPlan` 里用 `Rect` 的地方第一期不改，AABB 近式可接受。
 
+**栅格与审计口径（WP4 必须一起做，否则审计会说谎）**：`FloorValidator.BuildGrid` 里房间那一格（WP2b 留的 `:52` `Stamp(g, r.Rect, inflate)`）改成 `StampSpace(g, r.Rect, r.Outline, inflate)` —— 旋转房间的 AABB 比真实面积大，会把不可走的地方算成可走、把连通性算乐观。只有真矩形（`IsRectOutline`）走 `Stamp` 快路径。`game/Assets/tests/EditMode/Fixtures/audit-seeds-1-20.txt` 在 WP4 里**重生成**，且单独一个 commit（`生成器(WP4): 重生成审计 fixture（区域填充后的新基线）`），好让重写前后的 diff 能分开看。
+
 验收：20 seed 非矩形率 ≥ 50%；`RoomScaleTests` / `FloorGeneratorTests`（不重叠 / 不出界 / 填满）全过；每条区内走廊两端都碰到边界走廊（新测试）；`AddCornerCuts` 仍停用。
 
 ### WP5 门 + 走廊段（`RoomDoorPolicy` / `CorridorBreaks`）
