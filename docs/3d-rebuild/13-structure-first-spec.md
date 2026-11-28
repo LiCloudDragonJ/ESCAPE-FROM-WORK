@@ -133,11 +133,17 @@ keepOut（核心筒 / 楼梯）不许被切：任一侧若含 keepOut 中心，�
 失败 20 次放宽长宽比到 4.5 再试 10 次，仍失败换区域
 ```
 
-**斜向保证**：每个主题的 `Grammars` 至少含一套 tilt 语法（WP3b 顺带给 WP3a 的表补数据），切分角度又强制偏离主方向 15–75°，所以任何一层的区域里必有斜边与斜向房网；验收断言"≥2 块 |Yaw mod 90°| > 5°"。
+**朝向规则（2026-11-28 用户拍板修正，替代原"每块各转一个角度"）**
+
+整层只有一个基准朝向 `FloorBaseYaw`（默认 0°，由 `RaidThemePlan` 每层给 −4°…+4° 的轻微差异），**区域不再各自旋转**：
+
+- `Zone.Yaw = FloorBaseYaw + clamp(Grammar.Jitter, −6°, +6°)`；每层**最多 1 块**偏离基准超过 3°
+- tilt 语法只在**局部**生效（该区域内部的房间网方向 / 一条内廊的方向），不旋转整块区域；`tilt+14` / `tilt−9` 降级成"局部斜网"（倾斜带占该区 ≤30% 面积）
+- 迷宫感靠 **房间尺寸分布 + 走廊网 + 错位** 解决，不靠角度差；验收断言：全部 `|Zone.Yaw − FloorBaseYaw| ≤ 6°`、≥2 块 `|ΔYaw| ≥ 2°`（保留轻微错动，但不再"每块一个朝向"）
 
 切点 = 该区域面积加权质心 + 高斯偏移（σ = 0.15·√面积）；切向 = `PrincipalDirection` 的块 + rng ∈ (15°, 75°)（永远斜着切，不和主方向平行）。区域数 N = 5 + rng.Next(5)。
 
-分配：`Theme` 从 `spec.RaidThemes.Palette[spec.FloorIndex]` 三个候选里分，主主题承担 ≥ 60% 面积；**相邻区域主题不同**（重试）；`Grammar` 从该主题 `ThemeProfile.Grammars` 里抽，**同主题的两块必须用不同语法**；`Yaw` = `PrincipalDirection(该块最大凸块)` + `Grammar.YawJitter`，保证 ≥ 2 块 |Yaw mod 90°| > 5°，且 `Yaw` 写进 `Zone.Yaw` 供 WP4 局部坐标系用；`HasLandmark`：面积最大的 1–2 块，`LandmarkKind` 直接取 `spec.RaidThemes.FloorLandmark[spec.FloorIndex]`（整局唯一由 `RaidThemePlan` 保证）。
+分配：`Theme` 从 `spec.RaidThemes.Palette[spec.FloorIndex]` 三个候选里分，主主题承担 ≥ 60% 面积；**相邻区域主题不同**（重试）；`Grammar` 从该主题 `ThemeProfile.Grammars` 里抽，**同主题的两块必须用不同语法**；`Yaw` = `FloorBaseYaw + clamp(Grammar.Jitter, −6°, +6°)`，写进 `Zone.Yaw` 供 WP4 局部坐标系用（区内房间网与内廊方向），**不旋转整块区域**；`HasLandmark`：面积最大的 1–2 块，`LandmarkKind` 直接取 `spec.RaidThemes.FloorLandmark[spec.FloorIndex]`（整局唯一由 `RaidThemePlan` 保证）。
 
 `GRAMMAR_LIBRARY`（移植原型 8 套，参数为初值，WP4 调）：
 
@@ -149,8 +155,10 @@ keepOut（核心筒 / 楼梯）不许被切：任一侧若含 keepOut 中心，�
 | strip 长条仓区 | 120 | 400 | 24 | 3.6 | ±4° |
 | span 无柱大跨 | 200 | 900 | 0 | 2.7 | ±5° |
 | hall 展厅 | 150 | 500 | 0 | 2.7 | ±5° |
-| tilt+14 斜网 | 40 | 130 | 16 | 2.7 | +14° |
-| tilt−9 斜网 | 45 | 140 | 16 | 2.7 | −9° |
+| tilt 局部斜网 (+14°) | 40 | 130 | 16 | 2.7 | +5°（局部带真 +14°） |
+| tilt 局部斜网 (−9°) | 45 | 140 | 16 | 2.7 | −5°（局部带真 −9°） |
+
+> `YawJitter` 是相对整层基准 `FloorBaseYaw` 的抖动，一律 clamp 到 ±6°；tilt 语法的真实角度只作用于区内一条局部倾斜带（≤30% 面积），不旋转整块区域。
 
 **3a′ 整局区域预算**（防"一局里四次数据中心"——`SlicePlanner` 协调，`FloorSpec` 下发）
 
@@ -174,22 +182,37 @@ keepOut（核心筒 / 楼梯）不许被切：任一侧若含 keepOut 中心，�
 - 代价说明：新主题的光 / 材质变体是主要成本，但 5 个新主题的设施面层在 T5 已有，分组即可；状态只碰光照与道具摆放，不碰几何
 - `RaidThemePlan` 随 buildingSeed 每局重抽；`TowerRuntime.Initialize` 的种子来源改为对局种子（一行改动，工作包不动）
 
-**3c 边界走廊**（`ZoneConnect.Carve(zones, rng)`，**第一版只算几何，不进 `plan.Corridors`**）
+**3c 边界走廊 + 过渡带**（`ZoneConnect.Carve(zones, rng)`，**第一版只算几何，不进 `plan.Corridors`**）
 
 ```
 邻接：每对 (i<j) 用 FindSharedEdge 找共享边 ≥ 6m → ZoneAdjacency
 区域图介数：节点 = 区域，边 = 邻接；按最短路径经过次数排序，前 40% 的邻接 Main=true (4.8m)，其余 3.6m
+过渡带（2026-11-28 用户要求"不同区域中间要有过渡区域，不然切换太生硬"）：
+  沿缝长 12–24m、垂直缝深 8–14m 的矩形，跨缝居中，从两侧区域各挖一半
+  邻接长度 ≥ 20m 时至少 1 个；< 20m 时 50% 概率 1 个；每层总计 ≥ 3 个
+  独立空间（Role = Transition，不进 Corridors）：内部只放开阔门厅 + 门 + 可选 6×6 服务核，不让房间进来
 边界走廊：沿共享边段的 OrientedRect，居中，长 = min(L − 2, 36)，宽 = w，Role = Boundary
-两侧区域各让出 w/2：用走廊内侧边线 `ClipHalfPlane` 从该区域的每个凸块上切掉一条（多块逐块切，切空的块丢掉）
+  走廊与过渡带重叠的部分归过渡带，不重复计面积
+让边：用走廊/过渡带的 footprint 对两侧区域的每个凸块做"凸多边形减凸矩形"（**不要整缝半平面切**）
 交汇：边界走廊端点 3m 内有另一条边界走廊 → 端部外延 w/2 自然搭接
-校验：区域图连通（构造上应成立，断言）；每块 ≥ 2 条边界走廊贴着，不够就延长某条
+校验：区域图连通；每块 ≥ 2 条边界走廊或过渡带贴着；过渡带不压 keepOut；区域+走廊+过渡带覆盖 ≥ 99.5%
 ```
+
+### WP3d 朝向统一 + 过渡带（2026-11-28 用户拍板，接在 3c 之后）
+
+用户的修正："整体朝向不要完全不一致，我想的是通过调整上下左右和房间大小来解决过于像迷宫的问题"。
+
+- **3d-1 朝向统一**：`FloorBaseYaw`（每层 −4°…+4°）进 `RaidThemePlan`；`Zone.Yaw = base + clamp(Grammar.Jitter, ±6°)`；每层最多 1 块偏离基准 >3°；tilt 语法只在区内一条局部倾斜带（≤30% 面积，+14°/−9°）生效，**不旋转整块区域**。断言：全部区域 `|Yaw − base| ≤ 6°`，且 ≥2 块 `|ΔYaw| ≥ 2°`。
+- **3d-2 过渡带几何**：见 3c；新增数据 `ZoneTransition { Id, AdjacencyIndex, Poly, Kind(Lobby|ServiceBay), AlongSeam }` 与 `FloorPlan.Transitions`；过渡带的四边各开至少 1 道门通向两侧区域，门宽 2.4m（双开门）。
+- **3d-3 过渡带填充**：由 `ZoneFill` 单独处理——不切房间，只放柱网/门/可选服务核；地面、吊顶、光温取两侧主题的混合（过门后至少 **一项** 可感知地不同），层高取两侧较高者。
+- **3d-4 验收**：每层 ≥3 个过渡带；≥70% 的邻接带过渡带；过渡带不与房间/走廊重叠；新图 `plan-N-transition.png`（过渡带高亮 + 两侧主题色）与 `plan-N.png` 中的过渡带用独立颜色。
+
 
 验收（按包拆开）：
 
 - **3a**：`ThemeGrammarTests` ≥12 条（12 条主题数据完整、8 套语法参数合法、每条语法至少被 1 个主题引用、`RaidThemePlan` 六条预算规则 + 确定性）；**平面图 6 张 PNG 与基线逐字节相同**（`game/TestResults/survey-baseline/` 已有基线，重跑 `SurveyCapture.CapturePlans` 比 SHA256）。
-- **3b**：新增 `ZonePartitionTests`——区域数 5–9、面积和 = 楼板面积（±0.5 ㎡）、块间无重叠、每块全在 `FloorEnvelope` 内、相邻主题不同、同一层同主题 ≤2 块、主主题 ≥60% 面积、≥2 块 |Yaw mod 90°| > 5°、核心筒 / 楼梯不被切、每主题至少一套 tilt 语法、同 seed 同结果；**既有 `AuditRegressionTests` fixture 与 6 张 PNG 逐字节不变**；SurveyCapture 新增输出 `plan-N-zones.png`（区域按主题色、边界走廊粗线、邻接细线），`plan-N.png` 不变。
-- **3c**：新增 `ZoneConnectTests`——邻接图连通、每块 ≥2 条边界走廊贴着、边界走廊不压 keepOut、介数前 40% 宽 4.8m 其余 3.6m、同 seed 同结果。
+- **3b**：新增 `ZonePartitionTests`——区域数 5–9、面积和 = 楼板面积（±0.5 ㎡）、块间无重叠、每块全在 `FloorEnvelope` 内、相邻主题不同、同一层同主题 ≤2 块、主主题 ≥60% 面积、全部区域 |Yaw − FloorBaseYaw| ≤ 6° 且 ≥2 块 |ΔYaw| ≥ 2°、核心筒 / 楼梯不被切、同 seed 同结果；**既有 `AuditRegressionTests` fixture 与 6 张 PNG 逐字节不变**；SurveyCapture 新增输出 `plan-N-zones.png`（区域按主题色、边界走廊粗线、邻接细线），`plan-N.png` 不变。
+- **3c/3d**：新增 `ZoneConnectTests`——邻接图连通、每块 ≥2 条边界走廊或过渡带贴着、边界走廊不压 keepOut、介数前 40% 宽 4.8m 其余 3.6m、同 seed 同结果；`ZoneTransitionTests`——每层 ≥3 个、≥70% 邻接有过渡带、过渡带不与房间/走廊重叠、四边至少 1 道门、区域+走廊+过渡带覆盖 ≥99.5%、`|Yaw − base| ≤ 6°`。
 
 ### WP4 区域内生成（拆 4a/4b/4c/4d；`FloorGenerator.SplitNode` 退役）
 
