@@ -82,7 +82,7 @@ namespace EscapeFromWork.EditorTools
             {
                 Corridor c = plan.Corridors[i];
                 Color32 col = c.Vestibule ? CorrVest : (c.Service ? CorrService : CorrMain);
-                FillRect(px, W, H, c.Rect, sx, sy, col);
+                FillSpace(px, W, H, c.Rect, c.Outline, sx, sy, 0f, 0f, col);
             }
 
             // 核心筒 / 楼梯
@@ -258,6 +258,86 @@ namespace EscapeFromWork.EditorTools
         }
 
         // ---------- 低层绘图 ----------
+
+        /// <summary>Outline 是否就是矩形四角（与 LevelGen.FloorValidator 同口径：容差 1e-3、顺序无关）。</summary>
+        static bool IsRectOutline(RectF r, Vector2[] outline)
+        {
+            if (outline == null || outline.Length != 4) return false;
+            Vector2[] corners = PolyGeom.RectPoly(r);
+            for (int i = 0; i < 4; i++)
+            {
+                bool hit = false;
+                for (int k = 0; k < 4; k++)
+                {
+                    if (Mathf.Abs(outline[i].x - corners[k].x) > 1e-3f) continue;
+                    if (Mathf.Abs(outline[i].y - corners[k].y) > 1e-3f) continue;
+                    hit = true;
+                    break;
+                }
+                if (!hit) return false;
+            }
+            return true;
+        }
+
+        /// <summary>按轮廓铺色。矩形（或没有 Outline）走原 FillRect，保证老图逐像素不变；真多边形按像素中心判 Inside。</summary>
+        static void FillSpace(Color32[] px, int W, int H, RectF rect, Vector2[] outline,
+                              float sx, float sy, float ox, float oy, Color32 c)
+        {
+            if (outline == null || outline.Length < 3 || IsRectOutline(rect, outline))
+            {
+                FillRect(px, W, H, rect, sx, sy, c);
+                return;
+            }
+
+            // 真多边形：包围盒取整口径与 FillRect 一致（Round + 两端各含），格心判 Inside
+            RectF box = PolyGeom.BoundsOf(outline);
+            int x0 = Mathf.Clamp(Mathf.RoundToInt((box.X - ox) * sx), 0, W - 1);
+            int x1 = Mathf.Clamp(Mathf.RoundToInt((box.XMax - ox) * sx), 0, W - 1);
+            int y0 = Mathf.Clamp(Mathf.RoundToInt((box.Y - oy) * sy), 0, H - 1);
+            int y1 = Mathf.Clamp(Mathf.RoundToInt((box.YMax - oy) * sy), 0, H - 1);
+            for (int y = y0; y <= y1; y++)
+            {
+                float wy = (y + 0.5f) / sy + oy;
+                int row = y * W;
+                for (int x = x0; x <= x1; x++)
+                {
+                    float wx = (x + 0.5f) / sx + ox;
+                    if (PointInPoly(outline, wx, wy)) px[row + x] = c;
+                }
+            }
+        }
+
+        /// <summary>按轮廓描边。矩形走原 OutlineRect；真多边形逐边采样画 2×2（同 DrawEnvelopeOutline 的步进与块大小）。</summary>
+        static void OutlineSpace(Color32[] px, int W, int H, RectF rect, Vector2[] outline,
+                                 float sx, float sy, float ox, float oy, Color32 c, int grow)
+        {
+            if (outline == null || outline.Length < 3 || IsRectOutline(rect, outline))
+            {
+                OutlineRect(px, W, H, rect, sx, sy, c, grow);
+                return;
+            }
+
+            // grow 只对矩形有意义（老图口径），多边形按自身边线走
+            for (int i = 0; i < outline.Length; i++)
+            {
+                Vector2 a = outline[i];
+                Vector2 b = outline[(i + 1) % outline.Length];
+                int steps = Mathf.CeilToInt(Vector2.Distance(a, b) * Mathf.Max(sx, sy));
+                for (int s = 0; s <= steps; s++)
+                {
+                    Vector2 p = Vector2.Lerp(a, b, steps == 0 ? 0f : (float)s / steps);
+                    int x = Mathf.Clamp(Mathf.RoundToInt((p.x - ox) * sx), 0, W - 1);
+                    int y = Mathf.Clamp(Mathf.RoundToInt((p.y - oy) * sy), 0, H - 1);
+                    for (int dy = 0; dy <= 1; dy++)
+                        for (int dx = 0; dx <= 1; dx++)
+                        {
+                            int xx = Mathf.Clamp(x + dx, 0, W - 1);
+                            int yy = Mathf.Clamp(y + dy, 0, H - 1);
+                            px[yy * W + xx] = c;
+                        }
+                }
+            }
+        }
 
         static void FillRect(Color32[] px, int W, int H, RectF r, float sx, float sy, Color32 c)
         {
