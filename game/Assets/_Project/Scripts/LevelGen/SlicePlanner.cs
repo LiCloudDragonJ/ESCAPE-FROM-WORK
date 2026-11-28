@@ -112,11 +112,15 @@ namespace EscapeFromWork.LevelGen
             raid.Seed = seed;
             FloorSpec template = FloorSpec.Default(seed);
             raid.StairGraph = StairGraphPlan.Generate(seed, template.Width, template.Height);
+            // WP3a：整局主题预算只抽不生成——不消耗下面的 rng，也不改 spec 的既有字段，
+            // 所以平面图与之前逐像素一致；WP3b 才会按它铺区域。
+            RaidThemePlan themes = RaidThemePlan.Draw(seed);
 
             for (int i = 0; i < FloorCount; i++)
             {
                 FloorSpec spec = FloorSpec.Default(seed * 7919 + i * 131);
                 spec.FloorIndex = i;
+                spec.RaidThemes = themes;
                 spec.WorldFloor = startFloor + i;
                 spec.Band = FloorBand.Tower;
                 spec.UseStairGraph = true;

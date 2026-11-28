@@ -315,5 +315,176 @@ namespace EscapeFromWork.Tests.EditMode
             Assert.IsFalse(GrammarLibrary.Has("Grid"), "语法 id 区分大小写");
             Assert.IsFalse(GrammarLibrary.Has(null));
         }
+
+        // ---- 整局主题预算（RaidThemePlan） -----------------------------------
+
+        static string Signature(RaidThemePlan p)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int f = 0; f < RaidThemePlan.FloorCount; f++)
+            {
+                sb.Append((int)p.Dominant[f]);
+                for (int k = 1; k < p.Palette[f].Count; k++)
+                {
+                    sb.Append('/').Append((int)p.Palette[f][k]);
+                }
+                sb.Append('|');
+            }
+            return sb.ToString();
+        }
+
+        [Test]
+        public void RaidThemePlan_DominantIsFourDistinctThemes()
+        {
+            for (int seed = 0; seed < 300; seed++)
+            {
+                RaidThemePlan plan = RaidThemePlan.Draw(seed);
+                var seen = new HashSet<FloorTheme>();
+                for (int f = 0; f < RaidThemePlan.FloorCount; f++)
+                {
+                    Assert.IsTrue(seen.Add(plan.Dominant[f]),
+                        "seed " + seed + " 第 " + (f + 1) + " 层支配主题与前层重复：" + plan.Dominant[f]);
+                }
+            }
+        }
+
+        [Test]
+        public void RaidThemePlan_PaletteIsThreeDistinctWithDominantFirst()
+        {
+            for (int seed = 0; seed < 300; seed++)
+            {
+                RaidThemePlan plan = RaidThemePlan.Draw(seed);
+                for (int f = 0; f < RaidThemePlan.FloorCount; f++)
+                {
+                    List<FloorTheme> palette = plan.Palette[f];
+                    Assert.AreEqual(RaidThemePlan.PaletteSize, palette.Count, "seed " + seed + " 调色板长度不对");
+                    Assert.AreEqual(plan.Dominant[f], palette[0], "调色板第 0 位必须是该层支配主题");
+                    Assert.AreEqual(palette.Count, new HashSet<FloorTheme>(palette).Count,
+                        "seed " + seed + " 第 " + (f + 1) + " 层调色板内重复");
+                }
+            }
+        }
+
+        [Test]
+        public void RaidThemePlan_ThemeAppearsInAtMostThreeFloors()
+        {
+            for (int seed = 0; seed < 300; seed++)
+            {
+                RaidThemePlan plan = RaidThemePlan.Draw(seed);
+                var counts = new Dictionary<FloorTheme, int>();
+                for (int f = 0; f < RaidThemePlan.FloorCount; f++)
+                {
+                    for (int k = 0; k < plan.Palette[f].Count; k++)
+                    {
+                        FloorTheme t = plan.Palette[f][k];
+                        counts.TryGetValue(t, out int c);
+                        counts[t] = c + 1;
+                    }
+                }
+                foreach (KeyValuePair<FloorTheme, int> kv in counts)
+                {
+                    Assert.LessOrEqual(kv.Value, RaidThemePlan.PaletteCap,
+                        "seed " + seed + " 主题 " + kv.Key + " 出现在 " + kv.Value + " 层调色板里");
+                }
+            }
+        }
+
+        [Test]
+        public void RaidThemePlan_ExactlyTwoLandmarksFromDistinctKinds()
+        {
+            for (int seed = 0; seed < 300; seed++)
+            {
+                RaidThemePlan plan = RaidThemePlan.Draw(seed);
+                int landmarks = 0;
+                var kinds = new HashSet<FacilityKind>();
+                for (int f = 0; f < RaidThemePlan.FloorCount; f++)
+                {
+                    if (!plan.HasLandmark(f)) continue;
+                    landmarks++;
+                    Assert.Less(f, RaidThemePlan.FloorCount - 1, "F4 不允许有地标");
+                    FacilityKind kind = plan.FloorLandmark[f];
+                    CollectionAssert.Contains(ThemeCatalog.Get(plan.Dominant[f]).LandmarkKinds, kind,
+                        "seed " + seed + " 第 " + (f + 1) + " 层地标不在该层支配主题的大厅表里");
+                    Assert.IsTrue(kinds.Add(kind), "seed " + seed + " 两层地标种类重复：" + kind);
+                }
+                Assert.AreEqual(2, landmarks, "seed " + seed + " 应恰好 2 层有地标");
+                Assert.IsFalse(plan.HasLandmark(RaidThemePlan.FloorCount - 1), "F4 不允许有地标");
+                Assert.IsFalse(plan.HasLandmark(-1));
+                Assert.IsFalse(plan.HasLandmark(RaidThemePlan.FloorCount));
+            }
+        }
+
+        [Test]
+        public void RaidThemePlan_SameSeedGivesSameResult()
+        {
+            for (int seed = -7; seed < 9; seed++)
+            {
+                RaidThemePlan a = RaidThemePlan.Draw(seed);
+                RaidThemePlan b = RaidThemePlan.Draw(seed);
+                Assert.AreEqual(Signature(a), Signature(b), "seed " + seed + " 两次抽取不一致");
+                for (int f = 0; f < RaidThemePlan.FloorCount; f++)
+                {
+                    Assert.AreEqual(a.FloorLandmark[f], b.FloorLandmark[f], "seed " + seed + " 地标不一致");
+                }
+            }
+        }
+
+        [Test]
+        public void RaidThemePlan_DifferentSeedsMostlyDiffer()
+        {
+            const int seeds = 200;
+            var signatures = new HashSet<string>();
+            for (int seed = 0; seed < seeds; seed++) signatures.Add(Signature(RaidThemePlan.Draw(seed)));
+            Assert.GreaterOrEqual(signatures.Count, (int)(seeds * 0.9f),
+                "不同 seed 的 (dominant,palette) 组合重复太多：" + signatures.Count + "/" + seeds);
+        }
+
+        [Test]
+        public void RaidThemePlan_DominantThemeChanceIsEven()
+        {
+            const int seeds = 2000;
+            int themeCount = ThemeCatalog.All.Length;
+            var first = new int[themeCount];
+            var anywhere = new int[themeCount];
+            for (int seed = 0; seed < seeds; seed++)
+            {
+                RaidThemePlan plan = RaidThemePlan.Draw(seed);
+                first[(int)plan.Dominant[0]]++;
+                for (int f = 0; f < RaidThemePlan.FloorCount; f++) anywhere[(int)plan.Dominant[f]]++;
+            }
+            for (int i = 0; i < themeCount; i++)
+            {
+                // 单层（F1）期望 2000/12≈166.7，落在 100..300。
+                Assert.GreaterOrEqual(first[i], 100, "主题 " + (FloorTheme)i + " 作为 F1 支配主题只有 " + first[i] + " 次");
+                Assert.LessOrEqual(first[i], 300, "主题 " + (FloorTheme)i + " 作为 F1 支配主题高达 " + first[i] + " 次");
+                // 4 层合计期望 8000/12≈666.7（sd≈25），给 ±5σ。
+                Assert.GreaterOrEqual(anywhere[i], 540, "主题 " + (FloorTheme)i + " 4 层合计只有 " + anywhere[i] + " 次");
+                Assert.LessOrEqual(anywhere[i], 800, "主题 " + (FloorTheme)i + " 4 层合计高达 " + anywhere[i] + " 次");
+            }
+        }
+
+        [Test]
+        public void FloorSpec_DefaultHasNoRaidThemes()
+        {
+            Assert.IsNull(FloorSpec.Default(1).RaidThemes);
+        }
+
+        [Test]
+        public void SlicePlanner_DeliversThemePlanToEveryFloor()
+        {
+            RaidPlan raid = SlicePlanner.Generate(1);
+            Assert.AreEqual(RaidThemePlan.FloorCount, raid.Floors.Count);
+            RaidThemePlan expected = RaidThemePlan.Draw(1);
+            for (int i = 0; i < raid.Floors.Count; i++)
+            {
+                FloorSpec spec = raid.Floors[i].Spec;
+                Assert.IsNotNull(spec.RaidThemes, "第 " + (i + 1) + " 层没有拿到主题预算");
+                Assert.AreEqual(i, spec.FloorIndex);
+                Assert.AreEqual(expected.Dominant[i], spec.RaidThemes.Dominant[i],
+                    "第 " + (i + 1) + " 层的支配主题与 Draw(seed) 不一致");
+            }
+            // 同一局 4 层必须共用同一份预算（Palette/地标按层取，不能各层各抽一次）。
+            Assert.AreSame(raid.Floors[0].Spec.RaidThemes, raid.Floors[3].Spec.RaidThemes);
+        }
     }
 }

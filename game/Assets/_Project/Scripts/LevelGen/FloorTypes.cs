@@ -248,6 +248,11 @@ namespace EscapeFromWork.LevelGen
         public int Seed = 1;
         /// <summary>Zero-based raid floor slot; display labels add one.</summary>
         public int FloorIndex;
+        /// <summary>
+        /// 整局主题预算（WP3a）：本层的支配主题/调色板与整局地标安排。由 SlicePlanner.Generate 下发；
+        /// 单层直接调用 FloorGenerator 时为 null（还没抽预算，生成也不消费它）。
+        /// </summary>
+        public RaidThemePlan RaidThemes;
         /// <summary>Real building floor used by signage; zero-based structural slots remain in FloorIndex.</summary>
         public int WorldFloor = 1;
         public float Width = 200f;
