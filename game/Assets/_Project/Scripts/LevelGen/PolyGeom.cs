@@ -480,6 +480,39 @@ namespace EscapeFromWork.LevelGen
             return CanonicalDir(v);
         }
 
+        /// <summary>
+        /// 内切宽度（最大内切圆直径）：在 bbox 内按 samples×samples 网格采样，只取落在轮廓内的点，
+        /// 返回 2 × max(DistanceToEdge)。斜切的楔形房外接矩形长宽比可能很大，但内切宽度足够就还是能住人。
+        /// 空/退化轮廓返回 0。
+        /// </summary>
+        public static float InscribedWidth(Vector2[] outline, int samples = 16)
+        {
+            if (outline == null || outline.Length < 3) return 0f;
+            if (samples < 2) samples = 2;
+            RectF b = BoundsOf(outline);
+            if (b.W <= 1e-4f || b.H <= 1e-4f) return 0f;
+            // 在"最小外接矩形"的坐标系里采样：随机旋转过的同一形状会得到同一个值，
+            // 不会因为世界系网格对齐不同而在 3.0 长宽比这类阈值上抖来抖去。
+            OrientedRect fit = FitOrientedRect(outline);
+            Vector2 dir = fit.Dir.sqrMagnitude > 1e-8f ? fit.Dir.normalized : Vector2.right;
+            Vector2 perp = new Vector2(-dir.y, dir.x);
+            if (fit.Length <= 1e-4f || fit.Width <= 1e-4f) return 0f;
+            float best = 0f;
+            for (int iy = 0; iy <= samples; iy++)
+            {
+                float v = -fit.Width * 0.5f + fit.Width * iy / samples;
+                for (int ix = 0; ix <= samples; ix++)
+                {
+                    float u = -fit.Length * 0.5f + fit.Length * ix / samples;
+                    Vector2 q = fit.Center + dir * u + perp * v;
+                    if (!Contains(outline, q)) continue;
+                    float d = DistanceToEdge(outline, q);
+                    if (d > best) best = d;
+                }
+            }
+            return best * 2f;
+        }
+
         public static float DistanceToEdge(Vector2[] p, Vector2 q)
         {
             if (p == null || p.Length == 0) return float.PositiveInfinity;
