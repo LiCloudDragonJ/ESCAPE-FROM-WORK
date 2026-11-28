@@ -96,11 +96,17 @@ static float DistanceToEdge(Vector2[] p, Vector2 q)
 
 ### WP2 栅格与审计去轴对齐（`FloorValidator` / `LevelAudit` / `SightlineAudit`）
 
+拆成 2a / 2b 两个提交：
+
+**2a 数据模型先行（零行为变化）**：`FloorTypes.cs` 加 `Room.Yaw`、`Corridor.Outline/Yaw/Dir/Length/Width/Role`（新增 `CorridorRole` 枚举）、`Door.Normal`；`FloorGenerator.Generate` 末尾统一调 `FloorPlan.NormalizeSpaceFrames()`，从 `Rect` / `Side` 回填（`Outline = PolyGeom.RectPoly(Rect)`、`Dir = Vertical ? (0,1) : (1,0)`、`Normal = Side` 对应轴向量），**不动任何消费者**。新增 `SpaceFrameTests`。原有测试必须全绿。
+
+**2b 消费者切换（输出不变）**：
+
 - `FloorValidator.BuildGrid`：房间按 `Outline` 栅格化（格心 `Contains`），走廊按 `Corridor.Outline`，门洞沿 `Door.Normal` 开
 - `LevelAudit`：`CorridorVertical(c)` → `CorridorAxis(c)` 返回 `c.Dir`；along = `dot(p, Dir)`，across = `dot(p, Perp)`；`OnLongWall` 改为"门心到走廊长边 ≤ 0.75 且门法向 ⊥ Dir"
 - `SightlineAudit`：已盒化，走廊采样点改用 `Outline`（车道沿 `Dir` / `Perp`）
 
-**硬性要求：对当前轴对齐 plan 输出逐字节一致。** 第一个提交只能是 fixture（seed 1..20 的 `FloorReport` + `SightlineAudit.Report` + 栅格校验和 → `tests/EditMode/Fixtures/audit-seeds-1-20.json`），再改代码。新增 `AuditRegressionTests`。
+**硬性要求：对当前轴对齐 plan 输出一致（计数 / 索引完全相同，浮点 |Δ| ≤ 1e-3）。** 2b 的第一个提交只能是 fixture（seed 1..20 的 `FloorReport` + `SightlineAudit.Report` + 栅格校验和，`.txt` 每 seed 一行，`InvariantCulture` `R` 格式），再改代码；新增 `AuditRegressionTests`。**禁止弱化任何现有测试断言。**
 
 ### WP3 区域划分 + 边界走廊（新增 `LevelGen/ZonePartition.cs`、`LevelGen/ZoneConnect.cs`）
 
