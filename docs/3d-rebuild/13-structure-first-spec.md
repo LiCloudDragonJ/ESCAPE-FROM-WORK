@@ -47,13 +47,17 @@
 | `Room` | `float Yaw`（rad，0 = 轴对齐） | `Outline` **必填**（轴对齐时 = `RectPoly`）；`Rect` 降级为 AABB |
 | `Corridor` | `Vector2[] Outline`（CCW）、`float Yaw`、`Vector2 Dir`（单位长轴方向）、`float Length`、`float Width`、`CorridorRole Role`（Boundary / ZoneMain / ZoneSub / LandmarkRing） | `Rect` = AABB；`Vertical` 弃用（字段保留一版） |
 | `Door` | `Vector2 Normal`（单位，从房间指向目标） | `Side` 保留，填 Normal 最近轴（老消费者过渡） |
-| `Zone` | `Vector2[] Outline`（可非凸）、`List<Vector2[]> Pieces`（凸分解）、`float Yaw`、`FloorTheme Theme`、`string Grammar`、`bool HasLandmark`、`FacilityKind? LandmarkKind`、`float Area` | `Rect` = AABB；`Prototype` 弃用 |
+| `Zone` | `List<Vector2[]> Pieces`（**权威**：凸块集合）、`Vector2[] Outline`（**仅单块时有值**，多块写 null）、`float Yaw`、`FloorTheme Theme`、`string Grammar`、`bool HasLandmark`、`FacilityKind LandmarkKind`、`float Area`、`ZoneState State` | `Rect` = AABB；`Prototype` 弃用 |
 | 新增 `ZoneAdjacency` | `int A, B`、`Vector2 Start, End`（共享边段）、`int CorridorIndex`、`bool Main` | |
 | 新增 `Landmark` | `int ZoneIndex`、`FacilityKind Kind`、`Vector2[] Outline`、`RectF Rect`、`int RingCorridorIndex`（-1 无环） | |
-| 新增 `FloorGrammar` | `MinRoomArea`、`MaxRoomArea`、`StopPTable`、`CorridorSpacing`、`CorridorWidth`、`YawJitter`、`AllowNonRect` | 每区域一份 |
+| 新增 `FloorGrammar` | `Id`、`MinRoomArea`、`MaxRoomArea`、`CorridorSpacing`、`CorridorWidth`、`YawJitter` | 每区域一份（`StopPTable` 在 WP4 由全局表 × 主题系数给出，不进语法表） |
 | `FloorPlan` | `List<ZoneAdjacency> Adjacencies`、`List<Landmark> Landmarks` | |
 
-**多边形口径**：`Zone.Outline` 可非凸，`Pieces` 必须凸分解。所有裁剪只对凸 `Pieces` 做，取交集最大块——和 `FloorEnvelope.ClipRect` 现在的行为一致。第一期不做凹多边形裁剪。
+**多边形口径**：区域用 `Pieces`（凸块集合）表示，`Outline` 只是"单块时方便画图/兼容老消费者"的缓存。所有裁剪 / 包含 / 共边判定都只对凸块做，多块区域取"任一块包含" / "任一对块的最长共边"。
+
+原因（WP2c 实测）：`PolyGeom.SplitByLine` 是半平面裁剪，对凹多边形（楼板缺口/斜角）切一刀可能切出**多个不连通片**；若把它当"一个多边形"继续处理，`Contains` 和后续裁剪都会错。所以划分算法必须按"片"处理并按共享边聚成连通块——见 WP3b 的切分规则。
+
+**已知缺陷（不阻塞，WP4 修）**：`AddRoomClipped` 现在对"被楼板缺口切成多块"的房间只保留最大块，其余变成实心体。WP2c 实测 seed 1 有 23 处、共 822 ㎡（占楼板 2.6%）的这类实心补丁——3D 里是墙不是坑，但说明**房间并没有真正铺合楼板**。WP4 的区内填充必须按凸块逐块成房，不许再用"取最大块"。
 
 ## 3. 工作包
 
@@ -110,22 +114,28 @@ static float DistanceToEdge(Vector2[] p, Vector2 q)
 
 ### WP3 区域划分 + 边界走廊（新增 `LevelGen/ZonePartition.cs`、`LevelGen/ZoneConnect.cs`）
 
-**3a 划分**（`ZonePartition.Split(floor, spec, rng, keepOuts)`）
+拆成 **3a / 3b / 3c** 三个可独立验收的包（工人能力与验收粒度考虑）：
+
+- **3a 主题池与语法库（纯数据，零行为变化）**：`FloorTheme` 末尾追加 Logistics / Utilities / Control / Infrastructure / Living 共 12 个主题；`ThemeProfile.cs`（每主题签名：主色 / 光温 / 地面墙裙材质 / 价值档 / 道具密度 / 合法语法 / 地标种类 / 签名设施）；`GrammarLibrary.cs`（8 套语法参数表）；`RaidThemePlan.cs`（整局 4 层主题预算：主主题互不相同、同主题 ≤3 次、地标种类整局唯一，由 `SlicePlanner` 抽取后经 `FloorSpec.RaidThemes` 下发）。**这一包不接生成器**，平面图必须逐像素不变。
+- **3b 区域划分**：`ZonePartition.Split` 把楼板切成 5–9 块，写 `plan.Zones`（`Pieces` 权威）并替换四象限；`ZoneIndexAt` / `FacilityGrammar.ThemeAt` 改成"任一块包含"，越界房间退到最近块。
+- **3c 边界走廊**：`ZoneConnect.Carve` 算邻接 + 介数定宽 + 沿共享边的 `OrientedRect` 走廊几何，存成 `plan.ZoneBoundaries` / `plan.Adjacencies`。**先只算几何、不进 `plan.Corridors`**——`CorridorBreaks` 现在会按轴对齐重排所有走廊，边界走廊要到 WP4 才物化。
+
+**3b 的切分规则（关键，别照文档写成"一刀两块"）**
+
+`PolyGeom.SplitByLine` 是半平面裁剪，对凹多边形切一刀可能切出多个不连通片。所以区域内部表示为"凸块集合"，切一刀的算法是：
 
 ```
-regions = [楼板多边形]
-N = 5 + rng.Next(5)                                   // 5–9 块
-loop until count == N:
-  取面积最大的 region（并列随机）
-  切点 = 该 region 质心 + 高斯偏移（σ = 0.15 × √面积）
-  切向 θ = 该 region 的 PrincipalDirection φ + rng ∈ (15°, 75°)   // 永远斜着切，不和主方向平行
-  SplitByLine → 两半
-  校验：两半面积都 ≥ MinZoneArea(1800)；长宽比 ≤ 3.5；两半各 ≥ 1 个凸块；
-        keepOuts（核心筒 + 楼梯）不能被切开——含 keepOut 中心的那半必须整个包含它，否则重试
-  失败 20 次后放宽长宽比到 4.5 再试 10 次，仍失败就换 region
+对区域内每个凸块 SplitByLine → 左片组 / 右片组（半平面 ∩ 凸块 = 凸块，始终合法）
+每侧按 FindSharedEdge 共边（容差 0.05）并查集聚连通 → 每个连通片组 = 一个新区域
+一次切分可能产出 2 个以上区域（合法，区域计数按连通片算）
+校验：每片面积 ≥ MinZoneArea(1800)、FitOrientedRect 长宽比 ≤ 3.5、每片至少 1 个凸块
+keepOut（核心筒 / 楼梯）不许被切：任一侧若含 keepOut 中心，该侧必须包含 keepOut 全部角点，否则重试
+失败 20 次放宽长宽比到 4.5 再试 10 次，仍失败换区域
 ```
 
-分配：`Theme` 按 `FacilityGrammar.ThemeOf` 的分布抽，但**相邻区域主题不同**（重试）；`Grammar` 由主题映射（数据中心 → span / grid，制造 → strip / span，冷链 → strip / gallery，办公 → grid / cubicle / tilt±，医疗 → cubicle / grid，仓储 → strip / gallery，行政 → grid / hall）；`Yaw` = `PrincipalDirection(Outline)` + `Grammar.YawJitter`，保证 ≥ 2 块 |Yaw mod 90°| > 5°；`HasLandmark`：面积最大的 1–2 块，`LandmarkKind` 由主题定（数据中心 → ServerHall，制造 → Workshop，冷链 → ColdRoom，仓储 → LoadingDock，办公 → Atrium，行政 → Lobby，医疗 → IsolationRoom 大间）。
+切点 = 该区域面积加权质心 + 高斯偏移（σ = 0.15·√面积）；切向 = `PrincipalDirection` 的块 + rng ∈ (15°, 75°)（永远斜着切，不和主方向平行）。区域数 N = 5 + rng.Next(5)。
+
+分配：`Theme` 从 `spec.RaidThemes.Palette[spec.FloorIndex]` 三个候选里分，主主题承担 ≥ 60% 面积；**相邻区域主题不同**（重试）；`Grammar` 从该主题 `ThemeProfile.Grammars` 里抽，**同主题的两块必须用不同语法**；`Yaw` = `PrincipalDirection(该块最大凸块)` + `Grammar.YawJitter`，保证 ≥ 2 块 |Yaw mod 90°| > 5°，且 `Yaw` 写进 `Zone.Yaw` 供 WP4 局部坐标系用；`HasLandmark`：面积最大的 1–2 块，`LandmarkKind` 直接取 `spec.RaidThemes.FloorLandmark[spec.FloorIndex]`（整局唯一由 `RaidThemePlan` 保证）。
 
 `GRAMMAR_LIBRARY`（移植原型 8 套，参数为初值，WP4 调）：
 
@@ -135,8 +145,8 @@ loop until count == N:
 | cubicle 小隔间 | 25 | 60 | 12 | 2.7 | ±3° |
 | gallery 管廊窄间 | 18 | 70 | 10 | 2.7 | ±2° |
 | strip 长条仓区 | 120 | 400 | 24 | 3.6 | ±4° |
-| span 无柱大跨 | 200 | 900 | 0 | — | ±5° |
-| hall 展厅 | 150 | 500 | 0 | — | ±5° |
+| span 无柱大跨 | 200 | 900 | 0 | 2.7 | ±5° |
+| hall 展厅 | 150 | 500 | 0 | 2.7 | ±5° |
 | tilt+14 斜网 | 40 | 130 | 16 | 2.7 | +14° |
 | tilt−9 斜网 | 45 | 140 | 16 | 2.7 | −9° |
 
@@ -150,7 +160,7 @@ loop until count == N:
 - **主题 → 语法多对多随机**：两个同主题区域必须用不同语法（数据中心一块 span 一块 grid），朝向各抽各的
 - `Zone.Value`（第一版只算不消费）：主题基准值 × 距本端出生区步行距离，给后面战利品 / AI 密度用；高价值区域自然落在离出生端远的位置——这是"紧张"的空间来源，不是新鲜感
 
-实现上：`SlicePlanner.Generate` 在调 4 次 `FloorGenerator.Generate` 之前先抽 `RaidThemePlan { PerFloorDominant[4], GlobalThemeBudget, LandmarkAssignment }`，塞进每个 `FloorSpec`；`ZonePartition.Split` 读预算而不是自己抽。
+实现上（WP3a 已落地）：`SlicePlanner.Generate` 在调 4 次 `FloorGenerator.Generate` 之前 `RaidThemePlan.Draw(seed)`，结构 = `Dominant[4]`（互不相同）+ `Palette[4][3]`（每层 3 个候选，含主主题，同主题整局 ≤3 次）+ `FloorLandmark[4]`（恰好 2 层有地标，种类整局唯一，`FacilityKind.None` 表示无），塞进每个 `FloorSpec.RaidThemes`；`ZonePartition.Split` 读预算而不是自己抽。
 
 **3a″ 主题池扩容 + 区域状态**（m00216 决策：**buildingSeed 每局重抽**，楼不持久）
 
@@ -162,18 +172,22 @@ loop until count == N:
 - 代价说明：新主题的光 / 材质变体是主要成本，但 5 个新主题的设施面层在 T5 已有，分组即可；状态只碰光照与道具摆放，不碰几何
 - `RaidThemePlan` 随 buildingSeed 每局重抽；`TowerRuntime.Initialize` 的种子来源改为对局种子（一行改动，工作包不动）
 
-**3b 边界走廊**（`ZoneConnect.Carve(zones, rng)`）
+**3c 边界走廊**（`ZoneConnect.Carve(zones, rng)`，**第一版只算几何，不进 `plan.Corridors`**）
 
 ```
 邻接：每对 (i<j) 用 FindSharedEdge 找共享边 ≥ 6m → ZoneAdjacency
 区域图介数：节点 = 区域，边 = 邻接；按最短路径经过次数排序，前 40% 的邻接 Main=true (4.8m)，其余 3.6m
 边界走廊：沿共享边段的 OrientedRect，居中，长 = min(L − 2, 36)，宽 = w，Role = Boundary
-两侧区域各让出 w/2：用走廊内侧边线 ClipHalfPlane 从 Zone.Outline 上切掉一条
+两侧区域各让出 w/2：用走廊内侧边线 `ClipHalfPlane` 从该区域的每个凸块上切掉一条（多块逐块切，切空的块丢掉）
 交汇：边界走廊端点 3m 内有另一条边界走廊 → 端部外延 w/2 自然搭接
 校验：区域图连通（构造上应成立，断言）；每块 ≥ 2 条边界走廊贴着，不够就延长某条
 ```
 
-验收：新增 `ZonePartitionTests`——区域数 5–9、面积和 = 楼板面积、无重叠、全在 `FloorEnvelope` 内；相邻主题不同；≥ 2 块明显斜；核心筒 / 楼梯不被切；`ZoneConnectTests`——邻接图连通、每块 ≥ 2 条边界走廊、边界走廊不压 keepOut；确定性。`FloorLabWindow` 分层画区域（按主题色）/ 边界走廊（粗）/ 邻接线——**第一张能看出"几个翼楼"的图**。
+验收（按包拆开）：
+
+- **3a**：`ThemeGrammarTests` ≥12 条（12 条主题数据完整、8 套语法参数合法、每条语法至少被 1 个主题引用、`RaidThemePlan` 六条预算规则 + 确定性）；**平面图 6 张 PNG 与基线逐字节相同**（`game/TestResults/survey-baseline/` 已有基线，重跑 `SurveyCapture.CapturePlans` 比 SHA256）。
+- **3b**：新增 `ZonePartitionTests`——区域数 5–9、面积和 = 楼板面积（±0.5 ㎡）、块间无重叠、每块全在 `FloorEnvelope` 内、相邻主题不同、≥2 块 |Yaw mod 90°| > 5°、核心筒 / 楼梯不被切、同 seed 同结果。
+- **3c**：新增 `ZoneConnectTests`——邻接图连通、每块 ≥2 条边界走廊贴着、边界走廊不压 keepOut、介数前 40% 宽 4.8m 其余 3.6m、同 seed 同结果。
 
 ### WP4 区域内生成（新增 `LevelGen/ZoneFill.cs`；`FloorGenerator.SplitNode` 退役）
 
@@ -222,7 +236,7 @@ stopP 表按 `FloorGrammar`；`ZoneStopPBias` / `ZoneMinAreaScale` 那套按 The
 
 ## 5. 禁区
 
-- 不引入外部依赖（C# 只许 `System.Numerics` / Unity 数学）
+- 不引入外部依赖（C# 只用 Unity 数学 + 标准库；`LevelGen` 一律 `UnityEngine.Vector2`，不用 `System.Numerics`）
 - 不删 `FloorEnvelope` 多边形管线
 - `AddCornerCuts` 保持停用（用户 2026-11-26 否决）
 - 第一期不动切片 / 楼梯 / 撤离逻辑
