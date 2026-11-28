@@ -191,28 +191,28 @@ keepOut（核心筒 / 楼梯）不许被切：任一侧若含 keepOut 中心，�
 - **3b**：新增 `ZonePartitionTests`——区域数 5–9、面积和 = 楼板面积（±0.5 ㎡）、块间无重叠、每块全在 `FloorEnvelope` 内、相邻主题不同、同一层同主题 ≤2 块、主主题 ≥60% 面积、≥2 块 |Yaw mod 90°| > 5°、核心筒 / 楼梯不被切、每主题至少一套 tilt 语法、同 seed 同结果；**既有 `AuditRegressionTests` fixture 与 6 张 PNG 逐字节不变**；SurveyCapture 新增输出 `plan-N-zones.png`（区域按主题色、边界走廊粗线、邻接细线），`plan-N.png` 不变。
 - **3c**：新增 `ZoneConnectTests`——邻接图连通、每块 ≥2 条边界走廊贴着、边界走廊不压 keepOut、介数前 40% 宽 4.8m 其余 3.6m、同 seed 同结果。
 
-### WP4 区域内生成（新增 `LevelGen/ZoneFill.cs`；`FloorGenerator.SplitNode` 退役）
+### WP4 区域内生成（拆 4a/4b/4c/4d；`FloorGenerator.SplitNode` 退役）
 
-对每个区域（`Outline` 已扣除边界走廊）：
+WP4 不能一次切换：几何、门、走廊切段三件事任何一件没跟上，审计就会挂。所以 **4a–4c 全部纯新增、开关关闭**（`FloorSpec.ZoneDriven = false` 时走旧路径，输出逐字节不变），4d 才打开开关、调审计、删旧路径。
 
-```
-1 地标：若 HasLandmark，按 LandmarkKind 出大厅 OrientedRect（ServerHall 24×36 / Workshop 20×40 / ColdRoom 18×24 /
-        LoadingDock 16×32 / Atrium 18–28 方 / Lobby 12×20），放在区域内部、一条长边贴最近边界走廊的内侧
-        （大厅直接开口到主街）；大厅短边 > 20 时加 3.6m 环廊 (Role = LandmarkRing)；登记 Landmark
-2 局部坐标：区域 Outline 旋转 −Yaw
-3 区内走廊：按 Grammar.CorridorSpacing 沿局部轴交替方向切，宽 = Grammar.CorridorWidth（区域面积 > 1500 用 3.6 否则 2.7）
-        每条贯穿整个区域（ClipConvex 到 Pieces），所以两端都碰到区域边界 → 开口到边界走廊
-        Role = ZoneMain (3.6) / ZoneSub (2.7)
-4 叶子 → 房间：Outline = 裁剪后多边形；Rect = AABB；Yaw = 区域 Yaw，被斜切的叶用 FitOrientedRect.Dir
-        叶子 < MinRoomArea 并入邻叶；span / hall 语法不出区内走廊（CorridorSpacing 0），整块是大房间
-5 区内走廊必须与某条边界走廊或环廊共享 ≥ 2m 边，否则整条并入邻叶（不允许孤岛走廊）
-```
+**4a `LevelGen/ZoneFill.cs`（开关关闭）** — 输入 `plan.ZoneRegions`（已被 `ZoneConnect.Carve` 扣掉边界走廊），输出追加到 `plan.Rooms` / `plan.Corridors`；区域内全部在**局部坐标系**（旋转 −`Zone.Yaw`）里算，落盘前转回世界系：
 
-stopP 表按 `FloorGrammar`；`ZoneStopPBias` / `ZoneMinAreaScale` 那套按 Theme 的系数删掉。`SlicePlanner` / `ExtractionPlan` 里用 `Rect` 的地方第一期不改，AABB 近式可接受。
+1. 地标：`HasLandmark` 时按 `LandmarkKind` 出大厅（ServerHall 24×36 / Workshop 20×40 / ColdRoom 18×24 / LoadingDock 16×32 / Atrium 18–28 方 / Lobby 12×20），沿相邻边界走廊长边以内侧 2m 步长滑动放置，要求 ≥95% 面积落在本区域内；放好从 Pieces 里减掉（复用 `ZoneConnect` 的凸减凸）；短边 > 20 加 3.6m 环廊 `Role = LandmarkRing`，环廊开口朝那条边界走廊；登记 `plan.Landmarks`
+2. 区内走廊：`Grammar.CorridorSpacing > 0` 时，在局部轴向上每隔 `Spacing` 一条宽 `Width`（区域面积 > 1500 → 3.6，否则 2.7）的带，带长 = 该区域局部 bbox 跨度；每条带 `ClipConvex` 到每个凸块，得到若干共线 `Corridor`（`Dir`/`Width`/`Role = ZoneMain|ZoneSub`/`Length` = 带长），两端必须真落在区域边界上（否则整条丢）；`Spacing == 0`（span / hall）不出区内走廊
+3. 叶子：把凸块沿带边线切出来（仍是凸的），再沿垂直轴递归切到 `[MinRoomArea, MaxRoomArea]`（stopP 表按 Grammar 面积档），每次 `SplitByLine`，全程保持凸
+4. 房间：`Room.Outline` = 叶子多边形，`Rect` = AABB，`Yaw` = 区域 `Yaw`（被斜切的叶用 `FitOrientedRect.Dir`）；面积 < `MinRoomArea` 的并入相邻叶（长边对齐优先）——**不许再"取最大块丢弃其余"**，`AddRoomClipped` 那条路径 4d 之后不应再被走到
+5. 每条区内走廊至少与一条边界走廊 / 环廊共享 ≥2m 边（`FindSharedEdge`），否则整条并入邻叶，不允许孤岛走廊
+6. 房间不重叠、全部落在本区域 Pieces 内、区域覆盖率 ≥95%（新测试）
+
+**4b `LevelGen/CorridorSlicer.cs`（开关关闭）** — `CorridorBreaks` 的 `Dir` 版：沿 `Dir` 每 28m 一个 3m 门斗，横墙门按**站号**奇偶交替到 `±带宽 × 0.25`（不再用 seed 奇偶）；门斗 / 横墙 = `OrientedRect`；老式矩形走廊仍走原 `CorridorBreaks`（两个入口按 `Role` 分流）
+**4c `RoomDoorPolicy` 多边形化（开关关闭）** — 候选从 `Rect` 四向改 `FindSharedEdge`；门位在切向坐标下按原规则（角距 ∈ [0.15, 0.5] ∪ [0.9, 1.2]、对门错位 ≥ 1.10、≥2 个不同面、>400㎡ 长边两端、`NeedsConnector` 喉道 = `OrientedRect`）；老矩形平面输出逐字节不变
+**4d 切换 + 调审计** — `FloorSpec.ZoneDriven = true`：`FloorGenerator.Build` 在 `AddColumns` 之后走 `ZonePartition.Split` → `ZoneConnect.Carve` → `ZoneFill.Fill`，跳过 `AddZones / SplitNode / EmitCorridorBand`；`FloorValidator:52` 改 `StampSpace`；重生成 `audit-seeds-1-20.txt`（单独 commit）；目标 `OverlongCorridors = 0`、`MissingSideExits = 0`、`DeadEndCorridors = 0`、`RoomScale` 达标、非矩形率 ≥50%，并把 `plan.Zones` 四象限、`ZoneOrder`、`SplitNode`、`CorridorWidth(parent)` 一并删掉
+
+`ZoneStopPBias` / `ZoneMinAreaScale` 那套按 Theme 的系数在 4a 删掉（面积区间已在 `FloorGrammar` 里）。`SlicePlanner` / `ExtractionPlan` 里用 `Rect` 的地方这一期不改，AABB 近似可接受。
 
 **栅格与审计口径（WP4 必须一起做，否则审计会说谎）**：`FloorValidator.BuildGrid` 里房间那一格（WP2b 留的 `:52` `Stamp(g, r.Rect, inflate)`）改成 `StampSpace(g, r.Rect, r.Outline, inflate)` —— 旋转房间的 AABB 比真实面积大，会把不可走的地方算成可走、把连通性算乐观。只有真矩形（`IsRectOutline`）走 `Stamp` 快路径。`game/Assets/tests/EditMode/Fixtures/audit-seeds-1-20.txt` 在 WP4 里**重生成**，且单独一个 commit（`生成器(WP4): 重生成审计 fixture（区域填充后的新基线）`），好让重写前后的 diff 能分开看。
 
-验收：20 seed 非矩形率 ≥ 50%；`RoomScaleTests` / `FloorGeneratorTests`（不重叠 / 不出界 / 填满）全过；每条区内走廊两端都碰到边界走廊（新测试）；`AddCornerCuts` 仍停用。
+验收（按包）：**4a/4b/4c** 各自新增测试全过 + 既有 327 条全过 + 旧 6 张平面图 SHA256 全等（开关关闭，输出不变）；**4d** 20 seed 非矩形率 ≥ 50%、`RoomScaleTests` / `FloorGeneratorTests`（不重叠 / 不出界 / 填满）全过、`OverlongCorridors = 0` / `MissingSideExits = 0` / `DeadEndCorridors = 0`、每条区内走廊至少一端接边界走廊（新测试）、`AddCornerCuts` 仍停用、出 2 seed 的 `plan-N.png` 与 `plan-N-zones.png` 供人工判图。
 
 ### WP5 门 + 走廊段（`RoomDoorPolicy` / `CorridorBreaks`）
 
