@@ -93,8 +93,8 @@ namespace EscapeFromWork.EditorTools
             for (int i = 0; i < plan.Rooms.Count; i++)
             {
                 Room room = plan.Rooms[i];
-                FillRect(px, W, H, room.Rect, sx, sy, RoomColor(room.Type));
-                OutlineRect(px, W, H, room.Rect, sx, sy, Shade(RoomColor(room.Type), 1.5f), 1);
+                FillSpace(px, W, H, room.Rect, room.Outline, sx, sy, 0f, 0f, RoomColor(room.Type));
+                OutlineSpace(px, W, H, room.Rect, room.Outline, sx, sy, 0f, 0f, Shade(RoomColor(room.Type), 1.5f), 1);
             }
 
             // 门（房间门 + 环路门 + 走廊内部开口）
@@ -186,28 +186,50 @@ namespace EscapeFromWork.EditorTools
             Color32[] px = new Color32[W * H];
             for (int i = 0; i < px.Length; i++) px[i] = Bg;
 
-            System.Action<RectF, Color32, int> rect = delegate(RectF r, Color32 col, int grow)
+            System.Action<RectF, Vector2[], Color32, int> space = delegate(RectF r, Vector2[] outline, Color32 col, int grow)
             {
-                int x0 = Mathf.RoundToInt((r.X - ox) * sx) - grow;
-                int x1 = Mathf.RoundToInt((r.XMax - ox) * sx) + grow;
-                int y0 = Mathf.RoundToInt((r.Y - oy) * sy) - grow;
-                int y1 = Mathf.RoundToInt((r.YMax - oy) * sy) + grow;
-                for (int y = Mathf.Max(0, y0); y <= Mathf.Min(H - 1, y1); y++)
-                    for (int x = Mathf.Max(0, x0); x <= Mathf.Min(W - 1, x1); x++)
-                        px[y * W + x] = col;
+                // 矩形（或没有 Outline）：保留原来的 grow 与裁剪口径，老图逐像素不变
+                if (outline == null || outline.Length < 3 || IsRectOutline(r, outline))
+                {
+                    int x0 = Mathf.RoundToInt((r.X - ox) * sx) - grow;
+                    int x1 = Mathf.RoundToInt((r.XMax - ox) * sx) + grow;
+                    int y0 = Mathf.RoundToInt((r.Y - oy) * sy) - grow;
+                    int y1 = Mathf.RoundToInt((r.YMax - oy) * sy) + grow;
+                    for (int y = Mathf.Max(0, y0); y <= Mathf.Min(H - 1, y1); y++)
+                        for (int x = Mathf.Max(0, x0); x <= Mathf.Min(W - 1, x1); x++)
+                            px[y * W + x] = col;
+                    return;
+                }
+
+                // 真多边形：包围盒内按像素中心判 Inside；grow 只对矩形生效
+                RectF box = PolyGeom.BoundsOf(outline);
+                int px0 = Mathf.Max(0, Mathf.RoundToInt((box.X - ox) * sx));
+                int px1 = Mathf.Min(W - 1, Mathf.RoundToInt((box.XMax - ox) * sx));
+                int py0 = Mathf.Max(0, Mathf.RoundToInt((box.Y - oy) * sy));
+                int py1 = Mathf.Min(H - 1, Mathf.RoundToInt((box.YMax - oy) * sy));
+                for (int y = py0; y <= py1; y++)
+                {
+                    float wy = (y + 0.5f) / sy + oy;
+                    int row = y * W;
+                    for (int x = px0; x <= px1; x++)
+                    {
+                        float wx = (x + 0.5f) / sx + ox;
+                        if (PointInPoly(outline, wx, wy)) px[row + x] = col;
+                    }
+                }
             };
 
             for (int i = 0; i < plan.Rooms.Count; i++)
             {
                 Room room = plan.Rooms[i];
                 if (!room.Rect.Inflate(0.1f).Overlaps(new RectF(ox, oy, win, win))) continue;
-                rect(room.Rect, Shade(RoomColor(room.Type), 0.85f), 0);
+                space(room.Rect, room.Outline, Shade(RoomColor(room.Type), 0.85f), 0);
             }
             for (int i = 0; i < plan.Corridors.Count; i++)
             {
                 Corridor c = plan.Corridors[i];
                 if (!c.Rect.Overlaps(new RectF(ox, oy, win, win))) continue;
-                rect(c.Rect, c.Vestibule ? CorrVest : (c.Service ? CorrService : CorrMain), 0);
+                space(c.Rect, c.Outline, c.Vestibule ? CorrVest : (c.Service ? CorrService : CorrMain), 0);
             }
             for (int i = 0; i < plan.CorridorOpenings.Count; i++)
             {
