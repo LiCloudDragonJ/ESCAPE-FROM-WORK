@@ -141,13 +141,20 @@ namespace EscapeFromWork.LevelGen
 
         sealed class CorridorRun
         {
-            public bool Vertical;
+            /// <summary>沿走廊长度方向的单位向量（轴对齐阶段是 (1,0) 或 (0,1)，WP3 起允许斜向）。</summary>
+            public Vector2 Dir;
+            /// <summary>垂直 Dir 的单位向量：旧版竖直廊的 across=X、水平廊的 across=Y，靠它保持一致。</summary>
+            public Vector2 Perp;
             public float Across;
             public float Band;
             public float Start;
             public float End;
             public readonly List<int> Indices = new List<int>();
             public float Length => End - Start;
+            /// <summary>只用于诊断字符串里的 V/H 前缀，禁止参与任何几何判断。</summary>
+            public bool Vertical => Mathf.Abs(Dir.y) > Mathf.Abs(Dir.x);
+            public float Along(Vector2 p) { return Vector2.Dot(p, Dir); }
+            public float AcrossOf(Vector2 p) { return Vector2.Dot(p, Perp); }
         }
 
         static bool CorridorVertical(Corridor c)
@@ -156,13 +163,42 @@ namespace EscapeFromWork.LevelGen
             return c.Rect.H >= c.Rect.W;
         }
 
+        /// <summary>与 Dir 垂直、且轴对齐时 across 语义与旧版（竖直取 x、水平取 y）一致。</summary>
+        static Vector2 PerpOf(Vector2 dir)
+        {
+            if (Mathf.Abs(dir.x) < 1e-3f) return new Vector2(1f, 0f);   // 竖直：across=x（与旧版一致）
+            if (Mathf.Abs(dir.y) < 1e-3f) return new Vector2(0f, 1f);   // 水平：across=y（与旧版一致）
+            return new Vector2(-dir.y, dir.x);                           // 斜向（WP3 起）：真垂直
+        }
+
+        /// <summary>多边形在某个轴上的投影区间。</summary>
+        static void ProjectRange(Vector2[] poly, Vector2 axis, out float min, out float max)
+        {
+            min = float.MaxValue;
+            max = float.MinValue;
+            for (int i = 0; i < poly.Length; i++)
+            {
+                float v = Vector2.Dot(poly[i], axis);
+                if (v < min) min = v;
+                if (v > max) max = v;
+            }
+        }
+
         static CorridorRun NewRun(Corridor c, int index)
         {
-            bool vertical = CorridorVertical(c);
-            CorridorRun run = new CorridorRun { Vertical = vertical, Across = vertical ? c.Rect.Center.x : c.Rect.Center.y };
-            run.Band = vertical ? c.Rect.W : c.Rect.H;
-            run.Start = vertical ? c.Rect.Y : c.Rect.X;
-            run.End = vertical ? run.Start + c.Rect.H : run.Start + c.Rect.W;
+            // Dir 由 WP2a 的 NormalizeSpaceFrames 写入；目录里没有几何时退回旧的 V/H 口径。
+            Vector2 dir = c.Dir.sqrMagnitude > 0.25f ? c.Dir.normalized : (CorridorVertical(c) ? Vector2.up : Vector2.right);
+            Vector2 perp = PerpOf(dir);
+            Vector2[] outline = c.Outline;
+            if (outline == null || outline.Length < 3) outline = PolyGeom.RectPoly(c.Rect);
+            float minAlong, maxAlong, minAcross, maxAcross;
+            ProjectRange(outline, dir, out minAlong, out maxAlong);
+            ProjectRange(outline, perp, out minAcross, out maxAcross);
+            CorridorRun run = new CorridorRun { Dir = dir, Perp = perp };
+            run.Start = minAlong;
+            run.End = maxAlong;
+            run.Band = maxAcross - minAcross;
+            run.Across = (maxAcross + minAcross) * 0.5f;
             run.Indices.Add(index);
             return run;
         }
@@ -173,16 +209,16 @@ namespace EscapeFromWork.LevelGen
         /// 不同来源的走廊首尾相接时中间是有一道实墙的，它们不是同一条直段。
         /// 审计按几何并段会把这些墙忽略掉，量出 15+8+26.5=49.46m 的假直廊（seed 1 F2）。
         /// </summary>
-        static bool OpenedAt(FloorPlan plan, bool vertical, float across, float band, float junction)
+        static bool OpenedAt(FloorPlan plan, CorridorRun run, float junction)
         {
             if (plan.CorridorOpenings == null) return false;
             for (int i = 0; i < plan.CorridorOpenings.Count; i++)
             {
                 Door d = plan.CorridorOpenings[i];
-                float along = vertical ? d.Center.y : d.Center.x;
-                float side = vertical ? d.Center.x : d.Center.y;
+                float along = run.Along(d.Center);
+                float side = run.AcrossOf(d.Center);
                 if (Mathf.Abs(along - junction) > 0.45f) continue;
-                if (Mathf.Abs(side - across) > band * 0.5f + 0.1f) continue;
+                if (Mathf.Abs(side - run.Across) > run.Band * 0.5f + 0.1f) continue;
                 return true;
             }
             return false;
@@ -195,12 +231,12 @@ namespace EscapeFromWork.LevelGen
             if (b.Start < a.End - 0.15f && a.Start < b.End - 0.15f) return true;
             if (b.Start >= a.End - 0.15f) junction = a.End;
             else junction = a.Start;
-            return OpenedAt(plan, a.Vertical, a.Across, a.Band, junction);
+            return OpenedAt(plan, a, junction);
         }
 
         static bool CanMerge(FloorPlan plan, CorridorRun a, CorridorRun b)
         {
-            if (a.Vertical != b.Vertical || Mathf.Abs(a.Across - b.Across) > 0.08f || Mathf.Abs(a.Band - b.Band) > 0.08f) return false;
+            if (Vector2.Dot(a.Dir, b.Dir) < 0.999f || Mathf.Abs(a.Across - b.Across) > 0.08f || Mathf.Abs(a.Band - b.Band) > 0.08f) return false;
             if (b.Start > a.End + 0.08f || b.End < a.Start - 0.08f) return false;
             return JoinedOpen(plan, a, b);
         }
@@ -255,27 +291,28 @@ namespace EscapeFromWork.LevelGen
         static bool OnLongWall(CorridorRun run, Corridor c, Door door, out float along)
         {
             along = 0f;
-            if (run.Vertical)
-            {
-                if (Mathf.Abs(DoorNormal(door).x) < 0.5f || Mathf.Abs(DoorNormal(door).y) > 0.5f) return false;
-                if (Mathf.Abs(door.Center.x - c.Rect.X) > 0.75f && Mathf.Abs(door.Center.x - (c.Rect.X + c.Rect.W)) > 0.75f) return false;
-                if (door.Center.y < c.Rect.Y - 0.75f || door.Center.y > c.Rect.Y + c.Rect.H + 0.75f) return false;
-                along = door.Center.y;
-                return true;
-            }
-            if (Mathf.Abs(DoorNormal(door).y) < 0.5f || Mathf.Abs(DoorNormal(door).x) > 0.5f) return false;
-            if (Mathf.Abs(door.Center.y - c.Rect.Y) > 0.75f && Mathf.Abs(door.Center.y - (c.Rect.Y + c.Rect.H)) > 0.75f) return false;
-            if (door.Center.x < c.Rect.X - 0.75f || door.Center.x > c.Rect.X + c.Rect.W + 0.75f) return false;
-            along = door.Center.x;
+            Vector2 n = door.Normal.sqrMagnitude > 0.25f ? door.Normal : DoorNormal(door);
+            // 长墙上的出口法线垂直于走廊方向；沿走廊方向的门属于端头（OnRunEnd）。
+            if (Mathf.Abs(Vector2.Dot(n, run.Dir)) >= 0.5f) return false;
+            Vector2[] corners = PolyGeom.RectPoly(c.Rect);
+            float minAcross, maxAcross, minAlong, maxAlong;
+            ProjectRange(corners, run.Perp, out minAcross, out maxAcross);
+            ProjectRange(corners, run.Dir, out minAlong, out maxAlong);
+            float ac = run.AcrossOf(door.Center);
+            if (Mathf.Abs(ac - minAcross) > 0.75f && Mathf.Abs(ac - maxAcross) > 0.75f) return false;
+            float a = run.Along(door.Center);
+            if (a < minAlong - 0.75f || a > maxAlong + 0.75f) return false;
+            along = a;
             return true;
         }
 
         static bool OnRunEnd(CorridorRun run, Door door, out float along)
         {
             along = 0f;
-            float p = run.Vertical ? door.Center.y : door.Center.x;
-            float across = run.Vertical ? door.Center.x : door.Center.y;
-            float normalAlong = run.Vertical ? Mathf.Abs(DoorNormal(door).y) : Mathf.Abs(DoorNormal(door).x);
+            Vector2 n = door.Normal.sqrMagnitude > 0.25f ? door.Normal : DoorNormal(door);
+            float p = run.Along(door.Center);
+            float across = run.AcrossOf(door.Center);
+            float normalAlong = Mathf.Abs(Vector2.Dot(n, run.Dir));
             if (normalAlong < 0.5f || Mathf.Abs(across - run.Across) > run.Band * 0.5f + door.Width + 0.75f) return false;
             if (Mathf.Abs(p - run.Start) <= 0.75f) { along = run.Start; return true; }
             if (Mathf.Abs(p - run.End) <= 0.75f) { along = run.End; return true; }
@@ -290,13 +327,12 @@ namespace EscapeFromWork.LevelGen
             if (stairs == null) return false;
             for (int i = 0; i < stairs.Count; i++)
             {
-                RectF r = stairs[i];
-                float alongDistance = run.Vertical
-                    ? Mathf.Min(Mathf.Abs(end - r.Y), Mathf.Abs(end - (r.Y + r.H)))
-                    : Mathf.Min(Mathf.Abs(end - r.X), Mathf.Abs(end - (r.X + r.W)));
-                float lateral = run.Vertical
-                    ? Overlap(run.Across - run.Band * 0.5f, run.Across + run.Band * 0.5f, r.X, r.X + r.W)
-                    : Overlap(run.Across - run.Band * 0.5f, run.Across + run.Band * 0.5f, r.Y, r.Y + r.H);
+                Vector2[] corners = PolyGeom.RectPoly(stairs[i]);
+                float minAlong, maxAlong, minAcross, maxAcross;
+                ProjectRange(corners, run.Dir, out minAlong, out maxAlong);
+                ProjectRange(corners, run.Perp, out minAcross, out maxAcross);
+                float alongDistance = Mathf.Min(Mathf.Abs(end - minAlong), Mathf.Abs(end - maxAlong));
+                float lateral = Overlap(run.Across - run.Band * 0.5f, run.Across + run.Band * 0.5f, minAcross, maxAcross);
                 if (alongDistance <= 0.75f && lateral > 0.1f) return true;
             }
             return false;
@@ -371,7 +407,7 @@ namespace EscapeFromWork.LevelGen
                     float jb = run.Vertical ? b.Rect.Y : b.Rect.X;
                     if (i > 1) s += " ";
                     s += ja.ToString("0.0") + "~" + jb.ToString("0.0") +
-                         (OpenedAt(plan, run.Vertical, run.Across, run.Band, (ja + jb) * 0.5f) ? " open" : " wall");
+                         (OpenedAt(plan, run, (ja + jb) * 0.5f) ? " open" : " wall");
                 }
                 s += "]";
             }
@@ -507,6 +543,7 @@ namespace EscapeFromWork.LevelGen
                 {
                     Corridor c = plan.Corridors[i];
                     if (Mathf.Min(c.Rect.W, c.Rect.H) < MinRunWidth) continue;
+                    // WP3: 斜向走廊需要按 Outline 铺骨架，等几何真正出现斜边时再改（现在改会打破 fixture）。
                     Stamp(mask, cols, rows, origin, cell, c.Rect);
                 }
             int changed;

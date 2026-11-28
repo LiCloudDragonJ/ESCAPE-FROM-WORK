@@ -46,7 +46,9 @@ namespace EscapeFromWork.LevelGen
             float inflate = cell * 0.3f - (Cell * 0.3f);
             if (inflate < 0f) inflate = 0f;
 
-            for (int i = 0; i < plan.Corridors.Count; i++) Stamp(g, plan.Corridors[i].Rect, inflate);
+            for (int i = 0; i < plan.Corridors.Count; i++) StampSpace(g, plan.Corridors[i].Rect, plan.Corridors[i].Outline, inflate);
+            // 房间的 Outline 是贴外墙轮廓裁出来的真多边形（带缺口），按多边形铺格会改变可走栅格；
+            // WP2b 要求输出逐格不变，所以房间这一路暂时仍按包围盒铺，等 WP3/WP5 统一几何口径时再切。
             for (int i = 0; i < plan.Rooms.Count; i++) Stamp(g, plan.Rooms[i].Rect, inflate);
             for (int i = 0; i < plan.Stairs.Count; i++) Stamp(g, plan.Stairs[i], inflate);
 
@@ -100,6 +102,55 @@ namespace EscapeFromWork.LevelGen
                 int row = y * g.W;
                 for (int x = x0; x <= x1; x++) g.Walkable[row + x] = true;
             }
+        }
+
+        /// <summary>
+        /// 按空间帧铺格：Outline 为 null 或轴对齐阶段仍是 Rect 四角时走原 <see cref="Stamp(Grid,RectF,float)"/>，
+        /// 保证与「只看 Rect」的旧版逐格一致；真多边形（WP3 起才有斜边）才按包围盒 + 格心判据铺。
+        /// </summary>
+        static void StampSpace(Grid g, RectF rect, Vector2[] outline, float inflate)
+        {
+            if (outline == null || outline.Length < 3 || IsRectOutline(rect, outline))
+            {
+                Stamp(g, rect, inflate);
+                return;
+            }
+            // 真多边形：包围盒内按格心判定（多边形本身 + 外扩容差），WP3 若要贴边精修再改这里。
+            RectF box = PolyGeom.BoundsOf(outline).Inflate(inflate);
+            int x0 = Mathf.Max(0, g.X(box.X));
+            int x1 = Mathf.Min(g.W - 1, g.X(box.XMax - 0.01f));
+            int y0 = Mathf.Max(0, g.Y(box.Y));
+            int y1 = Mathf.Min(g.H - 1, g.Y(box.YMax - 0.01f));
+            for (int y = y0; y <= y1; y++)
+            {
+                int row = y * g.W;
+                for (int x = x0; x <= x1; x++)
+                {
+                    Vector2 q = g.Center(x, y);
+                    if (PolyGeom.Contains(outline, q)) { g.Walkable[row + x] = true; continue; }
+                    if (inflate > 0f && PolyGeom.DistanceToEdge(outline, q) <= inflate) g.Walkable[row + x] = true;
+                }
+            }
+        }
+
+        /// <summary>Outline 是否就是该矩形的四个角（轴对齐阶段的等价判定，容差 1e-3、顺序无关）。</summary>
+        static bool IsRectOutline(RectF r, Vector2[] outline)
+        {
+            if (outline == null || outline.Length != 4) return false;
+            Vector2[] corners = PolyGeom.RectPoly(r);
+            for (int i = 0; i < 4; i++)
+            {
+                bool hit = false;
+                for (int k = 0; k < 4; k++)
+                {
+                    if (Mathf.Abs(outline[i].x - corners[k].x) > 1e-3f) continue;
+                    if (Mathf.Abs(outline[i].y - corners[k].y) > 1e-3f) continue;
+                    hit = true;
+                    break;
+                }
+                if (!hit) return false;
+            }
+            return true;
         }
 
         static void StampDoor(Grid g, Vector2 center, float size)
