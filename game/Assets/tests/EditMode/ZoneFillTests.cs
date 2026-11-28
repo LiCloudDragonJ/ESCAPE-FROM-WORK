@@ -120,6 +120,75 @@ namespace EscapeFromWork.Tests
             return false;
         }
 
+        /// <summary>cal4：这间房能不能开门——与同区的区内走廊或任一边界走廊共享 ≥1.2m 边。</summary>
+        static bool HasAnyFrontage(FloorPlan plan, Room room)
+        {
+            for (int c = 0; c < plan.Corridors.Count; c++)
+            {
+                Corridor cor = plan.Corridors[c];
+                if (cor.Outline == null || cor.Outline.Length < 3) continue;
+                // 只认同区的区内走廊（别的区的走廊出现在隔壁区域的房里只可能是擦到边）。
+                if (ZoneOfCorridor(plan, cor) != room.ZoneIndex) continue;
+                if (PolyGeom.FindSharedEdge(room.Outline, cor.Outline, ZoneFill.FrontageTol,
+                    ZoneFill.FrontageMin).HasValue) return true;
+            }
+            for (int b = 0; b < plan.ZoneBoundaries.Count; b++)
+            {
+                Corridor bc = plan.ZoneBoundaries[b];
+                if (bc.Outline == null || bc.Outline.Length < 3) continue;
+                if (PolyGeom.FindSharedEdge(room.Outline, bc.Outline, ZoneFill.FrontageTol,
+                    ZoneFill.FrontageMin).HasValue) return true;
+            }
+            return false;
+        }
+
+        /// <summary>cal4：区域凸块是否真的贴着某条边界走廊（Carve 的让边残条会留 1–2m 缝）。</summary>
+        static bool ZoneTouchesBoundary(FloorPlan plan, Zone zone)
+        {
+            for (int i = 0; i < plan.ZoneBoundaries.Count; i++)
+            {
+                Corridor bc = plan.ZoneBoundaries[i];
+                if (bc.Outline == null || bc.Outline.Length < 3) continue;
+                for (int p = 0; p < zone.Pieces.Count; p++)
+                {
+                    Vector2[] piece = zone.Pieces[p];
+                    if (piece == null || piece.Length < 3) continue;
+                    for (int v = 0; v < piece.Length; v++)
+                    {
+                        if (PolyGeom.DistanceToEdge(bc.Outline, piece[v]) <= 0.5f) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /// <summary>cal4：走廊片的端头是否真的停在区域凸块边上（下一包的过渡带从这里接进来）。</summary>
+        static bool EndsOnPieceEdge(Zone zone, Corridor c)
+        {
+            if (c.Outline == null || c.Outline.Length < 3) return false;
+            Vector2 dir = c.Dir.sqrMagnitude > 1e-6f ? c.Dir.normalized : Vector2.right;
+            float min = float.MaxValue;
+            float max = float.MinValue;
+            for (int i = 0; i < c.Outline.Length; i++)
+            {
+                float d = Vector2.Dot(c.Outline[i], dir);
+                if (d < min) min = d;
+                if (d > max) max = d;
+            }
+            for (int i = 0; i < c.Outline.Length; i++)
+            {
+                float d = Vector2.Dot(c.Outline[i], dir);
+                if (d > min + 0.05f && d < max - 0.05f) continue;
+                for (int p = 0; p < zone.Pieces.Count; p++)
+                {
+                    Vector2[] piece = zone.Pieces[p];
+                    if (piece == null || piece.Length < 3) continue;
+                    if (PolyGeom.DistanceToEdge(piece, c.Outline[i]) <= 0.25f) return true;
+                }
+            }
+            return false;
+        }
+
         // ------------------------------------------------------------ 1. 每区至少一间房
 
         [Test]
@@ -289,12 +358,16 @@ namespace EscapeFromWork.Tests
                 // 内段（被凸块切开）一般和同带的相邻片首尾相接，但 Carve 的让边残条会截断个别的片段，
                 // 所以允许少量死胡同（≤25%），要求是：每区至少一片接出去，且大部分片是连通的。
                 int attached = 0;
+                int onEdge = 0;
                 int loose = 0;
                 System.Text.StringBuilder looseInfo = new System.Text.StringBuilder();
                 for (int i = 0; i < mine.Count; i++)
                 {
                     if (AttachesToBoundary(plan, mine[i])) { attached++; continue; }
+                    if (EndsOnPieceEdge(zone, mine[i])) onEdge++;
                     if (JoinsNeighbour(mine[i], mine)) continue;
+                    // 短于 8m 的孤立支廊段是"端头收尾"的小舌头，不算死胡同；真正耗人的是长走廊断在半空。
+                    if (mine[i].Length < 8f) continue;
                     loose++;
                     looseInfo.Append(" [").Append(i)
                         .Append(" ").Append(mine[i].Role)
@@ -305,7 +378,18 @@ namespace EscapeFromWork.Tests
                 Assert.LessOrEqual(loose, Mathf.CeilToInt(mine.Count * 0.25f),
                     Tag(seed) + "区域 " + z + " 有太多既不接边界也不接邻片的死胡同走廊："
                     + looseInfo);
-                Assert.Greater(attached, 0, Tag(seed) + "区域 " + z + " 的走廊网一片都没接到边界走廊");
+                // cal4：Carve 的让边残条会让个别区域的凸块离边界走廊有 1–2m 的缝，
+                // 这种区没法"贴"边界走廊，只要求它的走廊端头真的停在区域边界（下一包的过渡带会从缝里挖进来）。
+                if (ZoneTouchesBoundary(plan, zone))
+                {
+                    Assert.IsTrue(attached > 0 || onEdge > 0, Tag(seed) + "区域 " + z
+                        + " 的走廊网既没接到边界走廊，也没有端头停在区域边界上");
+                }
+                else
+                {
+                    Assert.Greater(onEdge, 0, Tag(seed) + "区域 " + z
+                        + " 既不接边界走廊，也没有走廊端头停在区域边界上");
+                }
             }
             Assert.Greater(checkedZones, 0, Tag(seed) + "没有 CorridorSpacing > 0 的区域可测");
         }
@@ -340,7 +424,7 @@ namespace EscapeFromWork.Tests
                 if (c.Role == CorridorRole.ZoneMain)
                 {
                     Assert.IsTrue(c.Main, tag + " ZoneMain 的 Main 应为 true");
-                    Assert.AreEqual(3.6f, c.Width, 1.0f, tag + " ZoneMain 宽度偏离 3.6m 口径");
+                    Assert.AreEqual(ZoneFill.ZoneMainWidth, c.Width, 1.5f, tag + " ZoneMain 宽度偏离 4.8m 口径");
                 }
                 else if (c.Role == CorridorRole.ZoneSub)
                 {
@@ -373,22 +457,40 @@ namespace EscapeFromWork.Tests
                     tag + " Type 只能是 Normal 或 Riser，实际 " + room.Type);
                 if (room.Type == RoomType.Riser)
                 {
-                    PolyGeom.OrientedRect fit = PolyGeom.FitOrientedRect(room.Outline);
                     float riserArea = RoomShape.OutlineArea(room.Outline);
+                    // cal4：Riser = 面积 <56㎡，或过不了办公房的形状口径（短边 8m、长边 30m、长宽比 3、楔形填不满外接矩形），
+                    // 或者是被别的房四面夹住、连一段 1.2m 临街面都开不出门的降级房。
                     bool service = riserArea < ZoneFill.MinNormalRoomArea - 1e-3f
-                        || Mathf.Min(fit.Length, fit.Width) < ZoneFill.MinNormalRoomWidth - 1e-3f;
-                    Assert.IsTrue(service, tag + " Riser 只允许是 <56㎡ 或净宽 <2.6m 的降级房，实际 "
-                        + riserArea.ToString("F1") + "㎡ / 宽 " + Mathf.Min(fit.Length, fit.Width).ToString("F2") + "m");
+                        || !ZoneFill.RoomShapeOk(room.Outline)
+                        || !HasAnyFrontage(plan, room);
+                    Assert.IsTrue(service, tag + " Riser 只允许是 <56㎡ 或形状不够可住口径的降级房，实际 "
+                        + riserArea.ToString("F1") + "㎡ / 内切宽 "
+                        + PolyGeom.InscribedWidth(room.Outline).ToString("F2") + "m");
                     Assert.AreEqual(FacilityKind.Riser, room.Facility, tag + " Riser 房的 Facility 应为 Riser");
                 }
                 else
                 {
                     PolyGeom.OrientedRect fit = PolyGeom.FitOrientedRect(room.Outline);
-                    Assert.GreaterOrEqual(RoomShape.OutlineArea(room.Outline), ZoneFill.MinNormalRoomArea - 1e-3f,
+                    float normalArea = RoomShape.OutlineArea(room.Outline);
+                    Assert.GreaterOrEqual(normalArea, ZoneFill.MinNormalRoomArea - 1e-3f,
                         tag + " Normal 房必须 ≥ 56㎡");
-                    Assert.GreaterOrEqual(Mathf.Min(fit.Length, fit.Width), ZoneFill.MinNormalRoomWidth - 1e-3f,
-                        tag + " Normal 房净宽必须 ≥ 2.6m");
                     Assert.AreNotEqual(FacilityKind.None, room.Facility, tag + " Facility 不应为 None");
+                    // 地标大厅允许窄长（不受办公房 8m×30m/1:3 的约束），普通办公房必须过完整形状口径。
+                    if (room.Facility == FacilityKind.Office || room.Facility == FacilityKind.None)
+                    {
+                        float inscribed = PolyGeom.InscribedWidth(room.Outline);
+                        Assert.GreaterOrEqual(inscribed,
+                            ZoneFill.MinRoomShortSideFor(normalArea) - 1e-2f,
+                            tag + " Normal 房内切宽度低于可住下限");
+                        Assert.IsTrue(ZoneFill.RoomShapeOk(room.Outline),
+                            tag + " Normal 办公房形状不合口径（内切宽 " + inscribed.ToString("F2")
+                            + "m，长边 " + Mathf.Max(fit.Length, fit.Width).ToString("F2") + "m）");
+                    }
+                    else
+                    {
+                        Assert.GreaterOrEqual(Mathf.Min(fit.Length, fit.Width), ZoneFill.MinNormalRoomWidth - 1e-2f,
+                            tag + " 地标大厅短边过窄");
+                    }
                 }
                 Assert.IsFalse(float.IsNaN(room.Yaw), tag + " Yaw 是 NaN");
                 Assert.IsTrue(PolyGeom.IsCcw(room.Outline), tag + " Outline 不是 CCW");

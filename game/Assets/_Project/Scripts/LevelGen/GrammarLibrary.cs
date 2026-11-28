@@ -31,14 +31,14 @@ namespace EscapeFromWork.LevelGen
     {
         public static readonly FloorGrammar[] All =
         {
-            G("grid",     70f, 150f, 16f, 2.7f,  3f),
-            G("cubicle",  45f, 100f, 12f, 2.7f,  3f),
-            G("gallery",  35f,  85f, 10f, 2.7f,  2f),
-            G("strip",   120f, 400f, 24f, 3.6f,  4f),
+            G("grid",     70f, 150f, 26f, 2.7f,  3f),
+            G("cubicle",  45f, 100f, 20f, 2.7f,  3f),
+            G("gallery",  35f,  85f, 18f, 2.7f,  2f),
+            G("strip",   120f, 400f, 32f, 3.6f,  4f),
             G("span",    200f, 900f,  0f, 2.7f,  5f),
             G("hall",    150f, 500f,  0f, 2.7f,  5f),
-            G("tilt+14",  40f, 130f, 16f, 2.7f, 14f),
-            G("tilt-9",   45f, 140f, 16f, 2.7f, -9f),
+            G("tilt+14",  40f, 130f, 26f, 2.7f, 14f),
+            G("tilt-9",   45f, 140f, 26f, 2.7f, -9f),
         };
 
         static FloorGrammar G(string id, float min, float max, float spacing, float width, float yawDegrees)
