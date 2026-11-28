@@ -28,9 +28,14 @@ namespace EscapeFromWork.LevelGen
         LivingPod = 15,
         Storage = 16,
         Toilet = 17,
+        /// <summary>哨兵（WP3a 追加）：只在"这一层没有大厅/地标"时占位，不是一种真实设施。</summary>
+        None = 18,
     }
 
-    /// <summary>分区主题。每层 4 个象限各自挂一个主题，切分力度与设施表都按主题走。</summary>
+    /// <summary>
+    /// 分区主题。每层 4 个象限各自挂一个主题，切分力度与设施表都按主题走。
+    /// 取值同时是 ThemeCatalog 的下标，**只能在末尾追加，不许重排**（测试里有 (FloorTheme)(seed % n) 这类转换）。
+    /// </summary>
     public enum FloorTheme
     {
         Office = 0,
@@ -40,6 +45,16 @@ namespace EscapeFromWork.LevelGen
         Manufacturing = 4,
         Medical = 5,
         Storage = 6,
+        /// <summary>装卸物流（WP3a 追加）。</summary>
+        Logistics = 7,
+        /// <summary>变电储罐（WP3a 追加）。</summary>
+        Utilities = 8,
+        /// <summary>中控安防（WP3a 追加）。</summary>
+        Control = 9,
+        /// <summary>管廊管井（WP3a 追加）。</summary>
+        Infrastructure = 10,
+        /// <summary>生活区（WP3a 追加）。</summary>
+        Living = 11,
     }
 
     /// <summary>
@@ -135,6 +150,11 @@ namespace EscapeFromWork.LevelGen
                 case FloorTheme.ColdChain: return 0.62f;
                 case FloorTheme.Medical: return 1.35f;
                 case FloorTheme.Admin: return 1.05f;
+                case FloorTheme.Logistics: return 0.70f;
+                case FloorTheme.Utilities: return 0.55f;
+                case FloorTheme.Control: return 0.42f;
+                case FloorTheme.Infrastructure: return 0.60f;
+                case FloorTheme.Living: return 1.35f;
                 default: return 1.0f;
             }
         }
@@ -150,6 +170,11 @@ namespace EscapeFromWork.LevelGen
                 case FloorTheme.ColdChain: return 1.2f;
                 case FloorTheme.Medical: return 1.0f;
                 case FloorTheme.Admin: return 1.0f;
+                case FloorTheme.Logistics: return 1.1f;
+                case FloorTheme.Utilities: return 1.3f;
+                case FloorTheme.Control: return 1.6f;
+                case FloorTheme.Infrastructure: return 1.1f;
+                case FloorTheme.Living: return 1.0f;
                 default: return 1.0f;
             }
         }
@@ -214,6 +239,11 @@ namespace EscapeFromWork.LevelGen
         static readonly FacilityKind[] ManufacturingSet = { FacilityKind.Workshop, FacilityKind.PipeGallery, FacilityKind.ControlRoom, FacilityKind.Substation, FacilityKind.TankRoom };
         static readonly FacilityKind[] MedicalSet = { FacilityKind.IsolationRoom, FacilityKind.CleanRoom, FacilityKind.Toilet, FacilityKind.LivingPod };
         static readonly FacilityKind[] StorageSet = { FacilityKind.Archive, FacilityKind.LoadingDock, FacilityKind.Storage, FacilityKind.TankRoom };
+        static readonly FacilityKind[] LogisticsSet = { FacilityKind.LoadingDock, FacilityKind.Storage, FacilityKind.Workshop, FacilityKind.ControlRoom };
+        static readonly FacilityKind[] UtilitiesSet = { FacilityKind.Substation, FacilityKind.TankRoom, FacilityKind.Riser, FacilityKind.PipeGallery };
+        static readonly FacilityKind[] ControlSet = { FacilityKind.ControlRoom, FacilityKind.ServerRoom, FacilityKind.Archive, FacilityKind.Riser };
+        static readonly FacilityKind[] InfrastructureSet = { FacilityKind.PipeGallery, FacilityKind.Riser, FacilityKind.Storage, FacilityKind.Toilet };
+        static readonly FacilityKind[] LivingSet = { FacilityKind.LivingPod, FacilityKind.Toilet, FacilityKind.Storage, FacilityKind.Meeting };
 
         static FacilityKind[] SetOf(FloorTheme theme)
         {
@@ -225,6 +255,11 @@ namespace EscapeFromWork.LevelGen
                 case FloorTheme.Manufacturing: return ManufacturingSet;
                 case FloorTheme.Medical: return MedicalSet;
                 case FloorTheme.Storage: return StorageSet;
+                case FloorTheme.Logistics: return LogisticsSet;
+                case FloorTheme.Utilities: return UtilitiesSet;
+                case FloorTheme.Control: return ControlSet;
+                case FloorTheme.Infrastructure: return InfrastructureSet;
+                case FloorTheme.Living: return LivingSet;
                 default: return OfficeSet;
             }
         }
