@@ -51,7 +51,7 @@
 | 新增 `ZoneAdjacency` | `int A, B`、`Vector2 Start, End`（共享边段）、`int CorridorIndex`、`bool Main` | |
 | 新增 `Landmark` | `int ZoneIndex`、`FacilityKind Kind`、`Vector2[] Outline`、`RectF Rect`、`int RingCorridorIndex`（-1 无环） | |
 | 新增 `FloorGrammar` | `Id`、`MinRoomArea`、`MaxRoomArea`、`CorridorSpacing`、`CorridorWidth`、`YawJitter` | 每区域一份（`StopPTable` 在 WP4 由全局表 × 主题系数给出，不进语法表） |
-| `FloorPlan` | `List<ZoneAdjacency> Adjacencies`、`List<Landmark> Landmarks` | |
+| `FloorPlan` | `List<Zone> ZoneRegions`（分区结果，WP3b 写，WP4 才成为权威）、`List<ZoneAdjacency> Adjacencies`、`List<Corridor> ZoneBoundaries`、`List<Landmark> Landmarks` | 既有 `Zones` 四象限保留到 WP4 |
 
 **多边形口径**：区域用 `Pieces`（凸块集合）表示，`Outline` 只是"单块时方便画图/兼容老消费者"的缓存。所有裁剪 / 包含 / 共边判定都只对凸块做，多块区域取"任一块包含" / "任一对块的最长共边"。
 
@@ -117,7 +117,7 @@ static float DistanceToEdge(Vector2[] p, Vector2 q)
 拆成 **3a / 3b / 3c** 三个可独立验收的包（工人能力与验收粒度考虑）：
 
 - **3a 主题池与语法库（纯数据，零行为变化）**：`FloorTheme` 末尾追加 Logistics / Utilities / Control / Infrastructure / Living 共 12 个主题；`ThemeProfile.cs`（每主题签名：主色 / 光温 / 地面墙裙材质 / 价值档 / 道具密度 / 合法语法 / 地标种类 / 签名设施）；`GrammarLibrary.cs`（8 套语法参数表）；`RaidThemePlan.cs`（整局 4 层主题预算：主主题互不相同、同主题 ≤3 次、地标种类整局唯一，由 `SlicePlanner` 抽取后经 `FloorSpec.RaidThemes` 下发）。**这一包不接生成器**，平面图必须逐像素不变。
-- **3b 区域划分**：`ZonePartition.Split` 把楼板切成 5–9 块，写 `plan.Zones`（`Pieces` 权威）并替换四象限；`ZoneIndexAt` / `FacilityGrammar.ThemeAt` 改成"任一块包含"，越界房间退到最近块。
+- **3b 区域划分（第一版纯新增，不动 `plan.Zones`）**：`ZonePartition.Split(plan, spec, rng)` 在 `FloorGenerator.Generate` 末尾对选中的 best 平面跑，把楼板切成 5–9 块，写新字段 `plan.ZoneRegions`（`Pieces` 权威、`Rect` 存外接矩形）；**`plan.Zones` 的四象限、`ZoneIndexAt`、`FacilityGrammar.ThemeAt`、`Assign` 全部不动** —— 区域要到 WP4 才成为生成权威，所以这一包对既有平面必须零行为变化（fixture 20 seeds + 平面图 PNG 逐字节不变）。rng 用独立流 `new System.Random(seed*4517+attempt*97+3)`，不碰 `Build` 的 rng。
 - **3c 边界走廊**：`ZoneConnect.Carve` 算邻接 + 介数定宽 + 沿共享边的 `OrientedRect` 走廊几何，存成 `plan.ZoneBoundaries` / `plan.Adjacencies`。**先只算几何、不进 `plan.Corridors`**——`CorridorBreaks` 现在会按轴对齐重排所有走廊，边界走廊要到 WP4 才物化。
 
 **3b 的切分规则（关键，别照文档写成"一刀两块"）**
@@ -128,10 +128,12 @@ static float DistanceToEdge(Vector2[] p, Vector2 q)
 对区域内每个凸块 SplitByLine → 左片组 / 右片组（半平面 ∩ 凸块 = 凸块，始终合法）
 每侧按 FindSharedEdge 共边（容差 0.05）并查集聚连通 → 每个连通片组 = 一个新区域
 一次切分可能产出 2 个以上区域（合法，区域计数按连通片算）
-校验：每片面积 ≥ MinZoneArea(1800)、FitOrientedRect 长宽比 ≤ 3.5、每片至少 1 个凸块
+校验：每片面积 ≥ MinZoneArea(1800)、`FitOrientedRect` 最大凸块的长宽比 ≤ 3.5、每片至少 1 个凸块
 keepOut（核心筒 / 楼梯）不许被切：任一侧若含 keepOut 中心，该侧必须包含 keepOut 全部角点，否则重试
 失败 20 次放宽长宽比到 4.5 再试 10 次，仍失败换区域
 ```
+
+**斜向保证**：每个主题的 `Grammars` 至少含一套 tilt 语法（WP3b 顺带给 WP3a 的表补数据），切分角度又强制偏离主方向 15–75°，所以任何一层的区域里必有斜边与斜向房网；验收断言"≥2 块 |Yaw mod 90°| > 5°"。
 
 切点 = 该区域面积加权质心 + 高斯偏移（σ = 0.15·√面积）；切向 = `PrincipalDirection` 的块 + rng ∈ (15°, 75°)（永远斜着切，不和主方向平行）。区域数 N = 5 + rng.Next(5)。
 
@@ -186,7 +188,7 @@ keepOut（核心筒 / 楼梯）不许被切：任一侧若含 keepOut 中心，�
 验收（按包拆开）：
 
 - **3a**：`ThemeGrammarTests` ≥12 条（12 条主题数据完整、8 套语法参数合法、每条语法至少被 1 个主题引用、`RaidThemePlan` 六条预算规则 + 确定性）；**平面图 6 张 PNG 与基线逐字节相同**（`game/TestResults/survey-baseline/` 已有基线，重跑 `SurveyCapture.CapturePlans` 比 SHA256）。
-- **3b**：新增 `ZonePartitionTests`——区域数 5–9、面积和 = 楼板面积（±0.5 ㎡）、块间无重叠、每块全在 `FloorEnvelope` 内、相邻主题不同、≥2 块 |Yaw mod 90°| > 5°、核心筒 / 楼梯不被切、同 seed 同结果。
+- **3b**：新增 `ZonePartitionTests`——区域数 5–9、面积和 = 楼板面积（±0.5 ㎡）、块间无重叠、每块全在 `FloorEnvelope` 内、相邻主题不同、同一层同主题 ≤2 块、主主题 ≥60% 面积、≥2 块 |Yaw mod 90°| > 5°、核心筒 / 楼梯不被切、每主题至少一套 tilt 语法、同 seed 同结果；**既有 `AuditRegressionTests` fixture 与 6 张 PNG 逐字节不变**；SurveyCapture 新增输出 `plan-N-zones.png`（区域按主题色、边界走廊粗线、邻接细线），`plan-N.png` 不变。
 - **3c**：新增 `ZoneConnectTests`——邻接图连通、每块 ≥2 条边界走廊贴着、边界走廊不压 keepOut、介数前 40% 宽 4.8m 其余 3.6m、同 seed 同结果。
 
 ### WP4 区域内生成（新增 `LevelGen/ZoneFill.cs`；`FloorGenerator.SplitNode` 退役）
