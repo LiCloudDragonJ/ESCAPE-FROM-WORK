@@ -46,6 +46,8 @@ namespace EscapeFromWork.EditorTools
                 Save(Path() + "plan-" + seeds[i] + ".png", RenderPlan(plan, 2400, 1920));
                 Save(Path() + "plan-" + seeds[i] + "-map.png", RenderMapMock(plan, 900, 720));
                 Save(Path() + "plan-" + seeds[i] + "-corridor.png", RenderCorridorCloseUp(plan, 1200, 700));
+                // WP3b：区域分区图（新文件，不影响既有三张图）
+                Save(Path() + "plan-" + seeds[i] + "-zones.png", RenderZones(plan, 2400, 1920));
                 Debug.Log(string.Format("[Survey] seed={0} rooms={1} corridors={2} openings={3} extractions={4}",
                     seeds[i], plan.Rooms.Count, plan.Corridors.Count, plan.CorridorOpenings.Count, plan.Extractions.Count));
             }
@@ -434,6 +436,128 @@ namespace EscapeFromWork.EditorTools
                             px[yy * W + xx] = c;
                         }
                 }
+            }
+        }
+
+        // ---------- 区域分区图（WP3b） ----------
+
+        static readonly Color32 ZoneBoundaryFill = new Color32(235, 239, 244, 255);
+
+        /// <summary>
+        /// 分区图：压暗楼板 + 每区主题强调色（提亮 30%）60% 填充 + 区域外轮廓 2px + 边界走廊近白。
+        /// 邻接细线已删除：走廊本身就在图上，再画 Start→End 只是噪点。
+        /// 新文件，既有 plan-N.png / -map.png / -corridor.png 的渲染路径一个字节都没动。
+        /// </summary>
+        static Texture2D RenderZones(FloorPlan plan, int W, int H)
+        {
+            Color32[] px = new Color32[W * H];
+            for (int i = 0; i < px.Length; i++) px[i] = Bg;
+
+            float sx = W / plan.Spec.Width;
+            float sy = H / plan.Spec.Height;
+
+            Color32 baseFloor = Shade(Floor, 0.6f);
+            FillEnvelope(px, W, H, plan, sx, sy, baseFloor);
+
+            // 区域填充：主题强调色先向白色提亮 30%（深色主题在压暗底板上原本几乎分不出），
+            // 再按 60% 混到楼板色（不引入 alpha 通道，直接算混合结果）。
+            for (int i = 0; i < plan.ZoneRegions.Count; i++)
+            {
+                Zone z = plan.ZoneRegions[i];
+                if (z.Pieces == null) continue;
+                Color32 tint = TintAccent(z.Theme);
+                Color32 fill = BlendOver(baseFloor, tint, 0.6f);
+                for (int k = 0; k < z.Pieces.Count; k++)
+                {
+                    Vector2[] piece = z.Pieces[k];
+                    FillSpace(px, W, H, PolyGeom.BoundsOf(piece), piece, sx, sy, 0f, 0f, fill);
+                }
+            }
+
+            // 区域边界：只描区域外轮廓，内部共边不描（否则会把凸块接缝画成一堆碎线）。
+            for (int i = 0; i < plan.ZoneRegions.Count; i++)
+            {
+                Zone z = plan.ZoneRegions[i];
+                if (z.Pieces == null) continue;
+                Color32 accent = TintAccent(z.Theme);
+                for (int k = 0; k < z.Pieces.Count; k++)
+                {
+                    Vector2[] piece = z.Pieces[k];
+                    for (int e = 0; e < piece.Length; e++)
+                    {
+                        Vector2 a = piece[e];
+                        Vector2 b = piece[(e + 1) % piece.Length];
+                        if (EdgeOnInterior(z.Pieces, k, a, b)) continue;
+                        Line2(px, W, H, a, b, sx, sy, accent);
+                    }
+                }
+            }
+
+            // 边界走廊：近白填充（覆盖在区域色上，表示可通行的让边）
+            for (int i = 0; i < plan.ZoneBoundaries.Count; i++)
+            {
+                Corridor c = plan.ZoneBoundaries[i];
+                FillSpace(px, W, H, c.Rect, c.Outline, sx, sy, 0f, 0f, ZoneBoundaryFill);
+            }
+
+            DrawEnvelopeOutline(px, W, H, plan, sx, sy, Wall);
+
+            Texture2D tex = new Texture2D(W, H, TextureFormat.RGBA32, false);
+            tex.name = "SurveyZones";
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+
+        /// <summary>主题强调色向白色提亮 30%，让深色主题在压暗底板上也能分辨。</summary>
+        static Color32 TintAccent(FloorTheme theme)
+        {
+            Color32 accent = ThemeCatalog.Get(theme).Accent;
+            return Color32.Lerp(accent, new Color32(255, 255, 255, 255), 0.30f);
+        }
+
+        static Color32 BlendOver(Color32 under, Color32 over, float alpha)
+        {
+            return new Color32(
+                (byte)Mathf.Clamp(Mathf.RoundToInt(under.r * (1f - alpha) + over.r * alpha), 0, 255),
+                (byte)Mathf.Clamp(Mathf.RoundToInt(under.g * (1f - alpha) + over.g * alpha), 0, 255),
+                (byte)Mathf.Clamp(Mathf.RoundToInt(under.b * (1f - alpha) + over.b * alpha), 0, 255),
+                255);
+        }
+
+        /// <summary>这条边是否与同一区域里的另一块共边 —— 共边是区域内部接缝，不描边。</summary>
+        static bool EdgeOnInterior(List<Vector2[]> pieces, int skip, Vector2 a, Vector2 b)
+        {
+            float edgeLen = Vector2.Distance(a, b);
+            if (edgeLen < 1e-3f) return false;
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                if (i == skip) continue;
+                PolyGeom.SharedEdge? shared = PolyGeom.FindSharedEdge(pieces[skip], pieces[i], 0.05f, 0.5f);
+                if (!shared.HasValue) continue;
+                Vector2 s, e;
+                if (!PolyGeom.ColinearOverlap(a, b, shared.Value.Start, shared.Value.End, 0.1f, out s, out e)) continue;
+                // 共边完整覆盖这条边才算内部接缝（T 形接头只覆盖一段时仍要描）。
+                if (Vector2.Distance(s, e) >= edgeLen * 0.9f) return true;
+            }
+            return false;
+        }
+
+        static void Line2(Color32[] px, int W, int H, Vector2 a, Vector2 b, float sx, float sy, Color32 c)
+        {
+            int steps = Mathf.CeilToInt(Vector2.Distance(a, b) * Mathf.Max(sx, sy));
+            for (int s = 0; s <= steps; s++)
+            {
+                Vector2 p = Vector2.Lerp(a, b, steps == 0 ? 0f : (float)s / steps);
+                int x = Mathf.Clamp(Mathf.RoundToInt(p.x * sx), 0, W - 1);
+                int y = Mathf.Clamp(Mathf.RoundToInt(p.y * sy), 0, H - 1);
+                for (int dy = 0; dy <= 1; dy++)
+                    for (int dx = 0; dx <= 1; dx++)
+                    {
+                        int xx = Mathf.Clamp(x + dx, 0, W - 1);
+                        int yy = Mathf.Clamp(y + dy, 0, H - 1);
+                        px[yy * W + xx] = c;
+                    }
             }
         }
 

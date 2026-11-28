@@ -73,6 +73,9 @@ namespace EscapeFromWork.LevelGen
         public CorridorRole Role;
     }
 
+    /// <summary>区域运行状态（WP3b 第一版恒 Normal；断电/改造留到后续包消费）。</summary>
+    public enum ZoneState { Normal, PoweredDown, UnderRenovation }
+
     public struct Zone
     {
         public RectF Rect;
@@ -80,6 +83,42 @@ namespace EscapeFromWork.LevelGen
         public FloorPrototype Prototype;
         /// <summary>本象限的主题（数据中心/冷链/制造/医疗/仓储/办公/行政）：切分力度与设施表都按它走。</summary>
         public FloorTheme Theme;
+
+        // ---- WP3b：区域以"凸块集合"为权威几何（旧 Rect 退化为 AABB，语义不变） ----
+
+        /// <summary>权威几何：凸块集合，每块 CCW 凸多边形；按面积从大到小排列。</summary>
+        public List<Vector2[]> Pieces;
+        /// <summary>仅当 Pieces.Count == 1 时给该块；多块时为 null。</summary>
+        public Vector2[] Outline;
+        /// <summary>该区局部坐标系朝向（弧度），= 最大凸块主方向 + 语法抖动。</summary>
+        public float Yaw;
+        /// <summary>语法 id（"grid"/"tilt+14"/…），取自 GrammarLibrary。</summary>
+        public string Grammar;
+        /// <summary>本区是否是全层地标（只有面积最大的一块会有）。</summary>
+        public bool HasLandmark;
+        public FacilityKind LandmarkKind;
+        /// <summary>所有凸块面积和（真正面积，不是 Rect 包围盒）。</summary>
+        public float Area;
+        public ZoneState State;
+    }
+
+    /// <summary>区域邻接：A/B 是 ZoneRegions 下标；Start/End 是两块共享边的两端。</summary>
+    public struct ZoneAdjacency
+    {
+        public int A, B;
+        public Vector2 Start, End;
+        public int CorridorIndex;
+        public bool Main;
+    }
+
+    /// <summary>全层地标：Outline 取所在区域最大凸块，RingCorridor 第一版留 -1（WP3c 才铺环形廊）。</summary>
+    public struct Landmark
+    {
+        public int ZoneIndex;
+        public FacilityKind Kind;
+        public Vector2[] Outline;
+        public RectF Rect;
+        public int RingCorridorIndex;
     }
 
     public struct Door
@@ -311,6 +350,16 @@ namespace EscapeFromWork.LevelGen
         public List<Vector2> Columns = new List<Vector2>();
         public List<Corridor> Corridors = new List<Corridor>();
         public List<Zone> Zones = new List<Zone>();
+
+        // ---- WP3b：区域先行（纯新增；旧 Zones 四象限原样保留，消费者不许混用两个列表） ----
+
+        /// <summary>区域几何（5–9 块，凸块集合）。由 ZonePartition.Split 填充。</summary>
+        public List<Zone> ZoneRegions = new List<Zone>();
+        /// <summary>区域邻接（共享边 ≥6m 的才建），由 ZoneConnect.Carve 填充。</summary>
+        public List<ZoneAdjacency> Adjacencies = new List<ZoneAdjacency>();
+        /// <summary>区域边界走廊：几何只进这里，不进 plan.Corridors，所以既有平面逐像素不变。</summary>
+        public List<Corridor> ZoneBoundaries = new List<Corridor>();
+        public List<Landmark> Landmarks = new List<Landmark>();
         public List<Room> Rooms = new List<Room>();
         /// <summary>本层实际启用的撤离点（4–6 个，由 Extractions 从候选里挑出）。</summary>
         public List<ExtractionPoint> Extractions = new List<ExtractionPoint>();

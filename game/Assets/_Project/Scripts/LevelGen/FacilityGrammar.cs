@@ -123,17 +123,7 @@ namespace EscapeFromWork.LevelGen
 
         public static string ThemeName(FloorTheme theme)
         {
-            switch (theme)
-            {
-                case FloorTheme.Office: return "办公";
-                case FloorTheme.Admin: return "行政";
-                case FloorTheme.DataCenter: return "数据中心";
-                case FloorTheme.ColdChain: return "冷链";
-                case FloorTheme.Manufacturing: return "制造";
-                case FloorTheme.Medical: return "医疗隔离";
-                case FloorTheme.Storage: return "仓储";
-                default: return "办公";
-            }
+            return ThemeCatalog.Get(theme).Name;
         }
 
         /// <summary>

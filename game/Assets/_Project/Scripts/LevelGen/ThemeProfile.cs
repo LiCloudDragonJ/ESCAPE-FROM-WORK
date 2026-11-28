@@ -49,57 +49,57 @@ namespace EscapeFromWork.LevelGen
 
             T(FloorTheme.Admin, "行政", 0x5A4A6B, 3600f, "VenueCarpet", "WoodPanel", 1.20f, 0.55f, 0.35f,
                 new[] { FacilityKind.Meeting, FacilityKind.ControlRoom },
-                new[] { "hall", "grid", "cubicle" },
+                new[] { "hall", "grid", "cubicle", "tilt+14" },
                 new[] { FacilityKind.Office, FacilityKind.Meeting, FacilityKind.Archive }),
 
             T(FloorTheme.DataCenter, "数据机房", 0x2E7A6A, 5000f, "CleanPanel", "ServerPanel", 2.60f, 0.80f, 0.60f,
                 new[] { FacilityKind.ServerHall },
-                new[] { "span", "grid", "gallery" },
+                new[] { "span", "grid", "gallery", "tilt+14" },
                 new[] { FacilityKind.ServerRoom, FacilityKind.ServerHall, FacilityKind.Riser }),
 
             T(FloorTheme.ColdChain, "冷链", 0x6BA8E0, 5200f, "EpoxyFloor", "CleanPanel", 2.60f, 0.60f, 0.55f,
                 new[] { FacilityKind.ColdRoom },
-                new[] { "strip", "gallery", "grid" },
+                new[] { "strip", "gallery", "grid", "tilt+14" },
                 new[] { FacilityKind.ColdRoom, FacilityKind.Riser }),
 
             T(FloorTheme.Manufacturing, "制造", 0x6B5A3A, 4500f, "DiamondPlate", "IndustrialPaint", 1.60f, 0.50f, 0.40f,
                 new[] { FacilityKind.Workshop },
-                new[] { "strip", "span", "gallery" },
+                new[] { "strip", "span", "gallery", "tilt+14" },
                 new[] { FacilityKind.Workshop, FacilityKind.PipeGallery }),
 
             T(FloorTheme.Medical, "医疗", 0x94A0A8, 5600f, "TileFloor", "CleanPanel", 2.60f, 0.75f, 0.70f,
                 new[] { FacilityKind.IsolationRoom },
-                new[] { "cubicle", "grid", "gallery" },
+                new[] { "cubicle", "grid", "gallery", "tilt+14" },
                 new[] { FacilityKind.IsolationRoom, FacilityKind.Toilet }),
 
             T(FloorTheme.Storage, "仓储", 0x7A6A3A, 3800f, "ConcreteFloor", "IndustrialPaint", 1.20f, 0.45f, 0.35f,
                 new[] { FacilityKind.LoadingDock },
-                new[] { "strip", "gallery", "cubicle" },
+                new[] { "strip", "gallery", "cubicle", "tilt+14" },
                 new[] { FacilityKind.Storage, FacilityKind.LoadingDock }),
 
             T(FloorTheme.Logistics, "装卸物流", 0xA08757, 4300f, "ConcreteFloor", "IndustrialPaint", 1.20f, 0.55f, 0.30f,
                 new[] { FacilityKind.LoadingDock },
-                new[] { "strip", "gallery", "grid" },
+                new[] { "strip", "gallery", "grid", "tilt+14" },
                 new[] { FacilityKind.LoadingDock, FacilityKind.Storage }),
 
             T(FloorTheme.Utilities, "变电储罐", 0xA85A3A, 3400f, "RubberStair", "IndustrialPaint", 1.40f, 0.50f, 0.35f,
                 new[] { FacilityKind.Substation },
-                new[] { "grid", "gallery", "cubicle" },
+                new[] { "grid", "gallery", "cubicle", "tilt+14" },
                 new[] { FacilityKind.Substation, FacilityKind.TankRoom, FacilityKind.PipeGallery }),
 
             T(FloorTheme.Control, "中控安防", 0x8A5AA8, 4700f, "TileFloor", "CleanPanel", 2.60f, 0.85f, 0.65f,
                 new[] { FacilityKind.ControlRoom },
-                new[] { "grid", "cubicle", "hall" },
+                new[] { "grid", "cubicle", "hall", "tilt+14" },
                 new[] { FacilityKind.ControlRoom, FacilityKind.ServerRoom, FacilityKind.Archive }),
 
             T(FloorTheme.Infrastructure, "管廊管井", 0x4A6A5A, 3200f, "ConcreteFloor", "IndustrialPaint", 1.80f, 0.30f, 0.25f,
                 new[] { FacilityKind.PipeGallery },
-                new[] { "gallery", "cubicle", "grid" },
+                new[] { "gallery", "cubicle", "grid", "tilt+14" },
                 new[] { FacilityKind.PipeGallery, FacilityKind.Riser }),
 
             T(FloorTheme.Living, "生活区", 0xC08A6A, 3000f, "CarpetTile", "WoodPanel", 1.02f, 0.40f, 0.50f,
                 new[] { FacilityKind.IsolationRoom },
-                new[] { "cubicle", "grid", "gallery" },
+                new[] { "cubicle", "grid", "gallery", "tilt+14" },
                 new[] { FacilityKind.LivingPod, FacilityKind.Toilet }),
         };
 

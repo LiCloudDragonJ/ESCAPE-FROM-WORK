@@ -77,6 +77,11 @@ namespace EscapeFromWork.LevelGen
             // WP2a：只回填走廊/房间/门的几何框（Outline/Dir/Length/Width/Yaw/Normal），零行为变化
             best.NormalizeSpaceFrames();
 
+            // WP3b：结构优先的区域切分 + 边界走廊（纯新增字段，不改既有平面）
+            RaidThemePlan themes = spec.RaidThemes ?? RaidThemePlan.Draw(spec.Seed);
+            best.ZoneRegions = ZonePartition.Split(best, spec, new System.Random(unchecked(spec.Seed * 4517 + 97)), themes);
+            ZoneConnect.Carve(best, new System.Random(unchecked(spec.Seed * 7717 + 23)));
+
             return best;
         }
 
@@ -1364,7 +1369,8 @@ namespace EscapeFromWork.LevelGen
 
             for (int i = 0; i < rects.Length; i++)
             {
-                Zone z;
+                // WP3b：Zone 加了新字段，旧的四段式赋值不再让编译器认为"全部字段已赋值"，先默认构造。
+                Zone z = new Zone();
                 z.Rect = rects[i];
                 z.Prototype = order[i];
                 z.Name = NameOf(order[i]);
