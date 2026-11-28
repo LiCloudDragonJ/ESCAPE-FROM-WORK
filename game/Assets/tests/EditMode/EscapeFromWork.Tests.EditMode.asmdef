@@ -5,6 +5,7 @@
     "EscapeFromWork.Core",
     "EscapeFromWork.Gameplay",
     "EscapeFromWork.LevelGen",
+    "EscapeFromWork.Rules",
         "EscapeFromWork.UI"
   ],
   "includePlatforms": [
