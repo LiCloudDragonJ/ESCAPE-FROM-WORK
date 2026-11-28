@@ -222,13 +222,32 @@ WP4 不能一次切换：几何、门、走廊切段三件事任何一件没跟�
 
 1. 地标：`HasLandmark` 时按 `LandmarkKind` 出大厅（ServerHall 24×36 / Workshop 20×40 / ColdRoom 18×24 / LoadingDock 16×32 / Atrium 18–28 方 / Lobby 12×20），沿相邻边界走廊长边以内侧 2m 步长滑动放置，要求 ≥95% 面积落在本区域内；放好从 Pieces 里减掉（复用 `ZoneConnect` 的凸减凸）；短边 > 20 加 3.6m 环廊 `Role = LandmarkRing`，环廊开口朝那条边界走廊；登记 `plan.Landmarks`
 2. 区内走廊：`Grammar.CorridorSpacing > 0` 时，在局部轴向上每隔 `Spacing` 一条宽 `Width`（区域面积 > 1500 → 3.6，否则 2.7）的带，带长 = 该区域局部 bbox 跨度；每条带 `ClipConvex` 到每个凸块，得到若干共线 `Corridor`（`Dir`/`Width`/`Role = ZoneMain|ZoneSub`/`Length` = 带长），两端必须真落在区域边界上（否则整条丢）；`Spacing == 0`（span / hall）不出区内走廊
-3. 叶子：把凸块沿带边线切出来（仍是凸的），再沿垂直轴递归切到 `[MinRoomArea, MaxRoomArea]`（stopP 表按 Grammar 面积档），每次 `SplitByLine`，全程保持凸。**分裂守下限**：候选切位（0.75m 步长扫 [0.25, 0.75]）必须让两侧面积都 ≥ 56㎡ 且短边都 ≥ 2.6m，取面积比最接近 1 的那个；所有切位都不合法就停（允许叶子超过 Grammar Max，最多 2×Max），不许切出小房再靠兜底降级。房间尺度验收线：所有 `Normal` 房 ≥56㎡、12 seed 汇总中位 ≥90、单层中位 ≥65。**停切阈值按语法分档** `HeadroomFor(Max)×Max`：Max≤110 → 1.2、110<Max≤200 → 1.7、否则 1.5（纯"切到 ≤Max"只会得到 `(Max/2, Max]` 的单峰分布，b2/b3 两档永远空着）。实测 12 seed：中位 121.7，直方图 45.3 / 41.2 / 11.0 / 2.6 %，单层中位 83.8–146.3。**`RoomType.Riser` 是占位服务间**（窄条并不掉时的出口，不可住），4c/4d 的门、连通、ROI、房间尺度统计都必须显式跳过它。
+3. 叶子：把凸块沿带边线切出来（仍是凸的），再沿垂直轴递归切到 `[MinRoomArea, MaxRoomArea]`（stopP 表按 Grammar 面积档），每次 `SplitByLine`，全程保持凸。**分裂守下限**：候选切位（0.75m 步长扫 [0.25, 0.75]）必须让两侧面积都 ≥ 56㎡ 且短边都 ≥ 2.6m，取面积比最接近 1 的那个；所有切位都不合法就停（允许叶子超过 Grammar Max，最多 2×Max），不许切出小房再靠兜底降级。房间尺度验收线：所有 `Normal` 房 ≥56㎡、12 seed 汇总中位 ≥90、单层中位 ≥65。**停切阈值按语法分档** `HeadroomFor(Max)×Max`：Max≤110 → 1.2、110<Max≤200 → 1.7、否则 1.5（纯"切到 ≤Max"只会得到 `(Max/2, Max]` 的单峰分布，b2/b3 两档永远空着）。实测 12 seed：中位 121.7，直方图 45.3 / 41.2 / 11.0 / 2.6 %，单层中位 83.8–146.3。**`RoomType.Riser` 是占位服务间**（窄条并不掉时的出口，不可住），4c/4d 的门、连通、ROI、房间尺度统计都必须显式跳过它。**房间形状口径（cal4 起）**：`shortSide = PolyGeom.InscribedWidth(outline)`（在轮廓内采样求最大内切圆直径，`2 × max DistanceToEdge`），`longSide = FitOrientedRect` 的长边；`shortSide ≥ MinRoomShortSideFor(area)`、`longSide ≤ 30m`、`longSide / shortSide ≤ 3.0`。斜区边缘被切出来的楔形房靠"内切宽度"通过（外接矩形长宽比天然超标），真正的 40×3 窄板房仍判不过、降级 Riser。
 4. 房间：`Room.Outline` = 叶子多边形，`Rect` = AABB，`Yaw` = 区域 `Yaw`（被斜切的叶用 `FitOrientedRect.Dir`）；面积 < `MinRoomArea` 的并入相邻叶（长边对齐优先）——**不许再"取最大块丢弃其余"**，`AddRoomClipped` 那条路径 4d 之后不应再被走到
 5. 每条区内走廊至少与一条边界走廊 / 环廊共享 ≥2m 边（`FindSharedEdge`），否则整条并入邻叶，不允许孤岛走廊
 6. 房间不重叠、全部落在本区域 Pieces 内、区域覆盖率 ≥95%（新测试）；**碎片**：宽度 < 2.5m 或面积 < 20㎡ 的凸块先尝试并入同区相邻块，并不掉就整块跳过填充（不计入覆盖率分母之外，合计 ≤ 区域 1%）。WP3c 实测 `minWidth` 仍有 0.6–1.8m 的让边残条，这里是它们的出口。
 
 **4b `LevelGen/CorridorSlicer.cs`（开关关闭）** — `CorridorBreaks` 的 `Dir` 版：沿 `Dir` 每 28m 一个 3m 门斗，横墙门按**站号**奇偶交替到 `±带宽 × 0.25`（不再用 seed 奇偶）；门斗 / 横墙 = `OrientedRect`；老式矩形走廊仍走原 `CorridorBreaks`（两个入口按 `Role` 分流）。**门斗拆成两块 1.5m**（不是一整块 3m）：3D 墙体由每个 `Corridor.Outline` 的边推出，一整块的中线没有边就没有墙，偏侧门会变成看不见的洞；拆两块后中线成为真实共用边，横墙门才有墙可开。`CorridorRole` 末尾追加 `None` 作为"老式轴对齐走廊"的哨兵。**4d 接入坑**：`NormalizeSpaceFrames()` 会把所有走廊写成 `ZoneMain/ZoneSub`，所以切换开关时必须**先**给老式矩形走廊显式打 `None` 再调 `Slice`，否则 slicer 会连旧走廊一起切、旧平面逐字节变化。
-**4c `RoomDoorPolicy` 多边形化（开关关闭）** — 候选从 `Rect` 四向改 `FindSharedEdge`；门位在切向坐标下按原规则（角距 ∈ [0.15, 0.5] ∪ [0.9, 1.2]、对门错位 ≥ 1.10、≥2 个不同面、>400㎡ 长边两端、`NeedsConnector` 喉道 = `OrientedRect`）；老矩形平面输出逐字节不变。**关键差异**：区域内凸叶往往只有**一条**走廊临街（旧 BSP 每间房被走廊从两三面包住），所以"≥2 门不同面"必须靠"房对房门 + 邻房已连通"来满足——4c 要先把房间邻接图建出来（`FindSharedEdge(room, room)` 重叠 ≥1.2m），按"到走廊的距离层数"选第二扇门，禁止两道门开向同一间房；孤立凸叶（既无走廊临街也无邻房）直接并入邻叶，不许降级成"单门房"。
+**4c `LevelGen/PolyDoorPolicy.cs`（纯新增，开关关闭）** — 多边形平面的门策略，入口 `Apply(FloorPlan plan, FloorSpec spec, System.Random rng)`；`RoomDoorPolicy` 保持不动（老路径），4d 才按 `FloorSpec.ZoneDriven` 分流。
+
+- **候选边**：遍历房间 `Outline` 的每条边，找与走廊/其它房间的边**共线且重叠 ≥0.9m** 的区间（方向 `|cross| ≤ 1e-3`、两端点垂距 ≤ 0.05），得到 `{邻接对象, 共享段起止, 房间边外法线 n, 区段长度}`。同一对空间可能给出多条候选，按共享段长度降序。
+- **门位**：沿共享段的切向坐标 t 选位，规则沿用旧 `RoomDoorPolicy`：距房间角点 ∈ `[0.15, 0.5] ∪ [0.9, 1.2]`（从门边算）、门宽 `clamp(shared*0.45, 0.9, 1.9)` 默认 1.1、同一边上两门间距 ≥ `w+0.20`。门中心落在房间边内侧 0.05m，`Door.Normal = n`，`Door.Side` 取最接近的轴（`|n.x|>|n.y|` → East/West，否则 North/South；斜门只作 3D 占位，WP6 用 `Normal` 真定位）。
+- **数量**：`area ≥ 100 → 3`，否则 `2`；`area > 400` 且两条长边都有候选时，两扇必须落在长边两端各 1.2m 内。**不同面**判据 `|dot(n1,n2)| < 0.5`（≥60° 才算不同面）；对面两门错位 ≥ 1.10（沿共享轴投影差）。
+- **第二/第三扇门的选择顺序**（区域内凸叶常常只有一条走廊临街）：①另一条走廊（`CorridorIndex` 不同）；②邻接房间里"已经能通到走廊"的那间（BFS 层数 ≤1，房对房门，`OtherRoom` 记录）；③任意邻接房间（后续连通补）；**禁止**两扇门开向同一目标。邻接图与层数在 `Apply` 开头一次性算好。
+- **孤立凸叶**（既无走廊临街、又无 ≥0.9m 邻接段）：按 `NeedsConnector` 造一条 `OrientedRect` 喉道（宽 `w+0.30`，长 = 两轮廓最近距离，端点各自贴轮廓）插进 `plan.Corridors`（`Role = ZoneSub`，`Main=false`），门开在喉道两端；禁止降级成"单门房"。喉道不得压核心筒/楼梯/其它房间。
+- **Riser**：`RoomType.Riser` 一律 `HasDoor=false`、不加门、不参与邻接图与"无门房"统计。
+- **数据**：`plan.Rooms[i].Door/ExtraDoors`、`plan.LoopDoors`（房对房门）、`Room.CorridorIndex/DoorToCorridor` 同步维护；`Door.Corridor/OtherRoom` 指向真实下标。
+- **审计口径**：`LevelAudit.DoorTargetValid` 从"距 Rect ≤3m"改"门外点距目标 `Outline` ≤0.6m 且落在目标内"；`AuditRooms` 跳过 `Riser`。
+- **测试** `ZoneDoorTests.cs`（seed 1/7/42）：①每个 Normal 房 ≥2 门且 ≥2 个不同面 ②门在房间边界上（距轮廓 ≤0.05）且法线朝外 ③门宽 ∈ [0.9, 1.9] ④角距合规 ⑤对面门错位 ≥1.10 ⑥`>400㎡` 三扇门 ⑦Riser 零门 ⑧门的目标可解析（沿 `Normal` 0.2m 处落在声明目标内）⑨确定性 ⑩**没有单路线 Normal 房**：每房至少两个不同的门目标，且至少一个目标属于走廊网络（BFS 可达）。
+- **验收**：`ZoneDriven=false` 时 `Apply` 不被调用，旧 6 图 SHA256 全等；新增测试全过；既有 502 条全过。
+**4e 3D 白盒预览（多边形墙，纯新增）** — 在动 `CollectWallBoxes`（轴对齐线字典）之前，先给白盒一条独立的发墙路径，好让区域化平面**尽早进游戏看**：
+
+- `FloorGeometry.CollectPolyWallBoxes(FloorPlan plan, List<BoxSpec> boxes)`：对每个 `Room`/`Corridor` 的 `Outline` 逐边发盒 —— `yaw = atan2(-(b.y-a.y), b.x-a.x)`、`Size = (边长, 层高, WallBodyThickness)`、中心 = 边中点；每条边按落在其上的门（门心距边线 ≤0.05、沿向区间内）把 `[0,L]` 切成若干段，门洞上方补门楣（2.10m 到吊顶）；`Riser` 只发外墙、不发门。
+- **共享边去重**：两个空间共用一条边时只发一次（键 = 量化到 1cm 的中点 + yaw + 长度）；门洞按"该边两侧所有门"取并集切。
+- `FloorGeometry.Build(plan, …)` 增加 `bool polyWalls`（或读 `plan.Spec.ZoneDriven`）：为真走 `CollectPolyWallBoxes`，并跳过 `AddEdges/AddEdgesSkippingFake`；`CollectVoidBoxes` 同时改为按 `Outline` 光栅化（否则斜房间的墙外会砖死）。
+- 测试：合成平面（一个矩形房 + 一个 45° 房 + 一条斜廊）断言盒数、无两盒共面重叠、每个门洞上方有门楣、共享边只发一次。
+- 验收：`ZoneDriven=false` 时一行不变（旧 6 图 + `tower-plan-f3.png` 字节全等）；`ZoneDriven=true` 时能出 `TowerTest` 白盒截图。
+
 **4d 切换 + 调审计** — `FloorSpec.ZoneDriven = true`：`FloorGenerator.Build` 在 `AddColumns` 之后走 `ZonePartition.Split` → `ZoneConnect.Carve` → `ZoneFill.Fill`，跳过 `AddZones / SplitNode / EmitCorridorBand`；`FloorValidator:52` 改 `StampSpace`；重生成 `audit-seeds-1-20.txt`（单独 commit）；目标 `OverlongCorridors = 0`、`MissingSideExits = 0`、`DeadEndCorridors = 0`、`RoomScale` 达标、非矩形率 ≥50%，并把 `plan.Zones` 四象限、`ZoneOrder`、`SplitNode`、`CorridorWidth(parent)` 一并删掉。**4d 允许改的旧断言**（必须在 commit message 里逐条写明原因）：`Rooms_NeverOverlapEachOther` / `Rooms_NeverOverlapCorridorsCoreOrStairs` / `Generator_FillsMostOfTheFloorWithRooms` 三条目前用 `Rect.Overlaps`（AABB）——旋转房间的 AABB 必然互相压，要换成多边形口径（`PolyGeom.IntersectConvex` 面积 ≤1e-3）；`LevelAudit` 里 `DoorTargetValid` 的"距 Rect ≤3m"同样改 Outline 距离。**不许**借 4d 把规则类断言放宽（角距 / 对门错位 / 双面门 / 中位面积 / 覆盖率下限）。
 
 `ZoneStopPBias` / `ZoneMinAreaScale` 那套按 Theme 的系数在 4a 删掉（面积区间已在 `FloorGrammar` 里）。`SlicePlanner` / `ExtractionPlan` 里用 `Rect` 的地方这一期不改，AABB 近似可接受。
