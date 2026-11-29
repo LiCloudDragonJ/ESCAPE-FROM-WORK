@@ -17,6 +17,9 @@ namespace EscapeFromWork.Gameplay
     {
         [Header("Raid")]
         public int Seed = 1;
+        [Tooltip("WP4d-2：true = 楼层走区域管线（ZonePartition → ZoneConnect → ZoneFill → PolyDoorPolicy）。" +
+                 "false = 旧 BSP 骨架。命令行用 -towerZone / -towerBsp 覆盖。")]
+        public bool ZoneDrivenFloors = true;
 
         [Header("Assets (auto-filled when built from the scene tool)")]
         public FloorMaterials Materials;
@@ -57,7 +60,12 @@ namespace EscapeFromWork.Gameplay
         void Start()
         {
             string[] args = System.Environment.GetCommandLineArgs();
-            for (int i = 0; i < args.Length; i++) if (args[i] == "-towerCapture") captureMode = true;
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] == "-towerCapture") captureMode = true;
+                else if (args[i] == "-towerZone") ZoneDrivenFloors = true;
+                else if (args[i] == "-towerBsp") ZoneDrivenFloors = false;
+            }
             if (Raid == null) Initialize(Seed);
             if (captureMode) StartCoroutine(AutoCapture());
         }
@@ -110,7 +118,12 @@ namespace EscapeFromWork.Gameplay
         public void Initialize(int seed)
         {
             Seed = seed;
-            Raid = SlicePlanner.Generate(seed);
+            // WP4d-2：白盒出口。UsePolyWalls 的静态默认保持 false（6 个几何测试类从不清这个开关，
+            // 翻默认会静默改掉它们的基线），只在游戏入口打开，这样玩家看到的就是多边形墙。
+            FloorGeometry.UsePolyWalls = true;
+            Raid = SlicePlanner.Generate(seed, ZoneDrivenFloors);
+            Debug.Log(string.Format("[Tower] seed={0} pipeline={1} floors={2} polyWalls={3}",
+                seed, ZoneDrivenFloors ? "zone" : "bsp", Raid.FloorCount, FloorGeometry.UsePolyWalls));
             if (Player == null)
             {
                 FirstPersonController found = FindObjectOfType<FirstPersonController>();
