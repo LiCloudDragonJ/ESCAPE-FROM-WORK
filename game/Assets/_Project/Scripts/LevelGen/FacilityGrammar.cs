@@ -265,9 +265,15 @@ namespace EscapeFromWork.LevelGen
             {
                 Room room = plan.Rooms[i];
                 float area = RoomShape.AreaOf(room);
-                FloorTheme theme = room.ZoneIndex >= 0 && room.ZoneIndex < plan.Zones.Count
-                    ? plan.Zones[room.ZoneIndex].Theme
-                    : FloorTheme.Office;
+                // WP4d-1：区域方案里 ZoneFill 把 room.ZoneIndex 指向 plan.ZoneRegions（5–9 块），
+                // 旧四象限 plan.Zones 只有 4 条、和这个下标不是同一套；混用会拿到错主题或直接越界。
+                FloorTheme theme;
+                if (spec != null && spec.ZoneDriven && room.ZoneIndex >= 0 && room.ZoneIndex < plan.ZoneRegions.Count)
+                    theme = plan.ZoneRegions[room.ZoneIndex].Theme;
+                else
+                    theme = room.ZoneIndex >= 0 && room.ZoneIndex < plan.Zones.Count
+                        ? plan.Zones[room.ZoneIndex].Theme
+                        : FloorTheme.Office;
 
                 // R3 规则不动：≥56㎡ 一定是 Normal 类用途，房间类型标签只决定摆放/标识/灯光。
                 FacilityKind best = FacilityKind.Office;

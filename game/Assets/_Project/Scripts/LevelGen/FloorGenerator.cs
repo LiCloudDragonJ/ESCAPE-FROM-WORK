@@ -38,6 +38,10 @@ namespace EscapeFromWork.LevelGen
 
         public static FloorPlan Generate(FloorSpec spec)
         {
+            // WP4d-1：区域方案主线。ZoneDriven == false 时下面这段旧 BSP 路径一行不动，
+            // 保证既有平面逐字节不变（回归 fixture 全部依赖这个分支）。
+            if (spec != null && spec.ZoneDriven) return GenerateZoneDriven(spec);
+
             FloorPlan best = null;
             float bestScore = -1f;
 
@@ -82,6 +86,82 @@ namespace EscapeFromWork.LevelGen
             best.ZoneRegions = ZonePartition.Split(best, spec, new System.Random(unchecked(spec.Seed * 4517 + 97)), themes);
             ZoneConnect.Carve(best, new System.Random(unchecked(spec.Seed * 7717 + 23)));
 
+            return best;
+        }
+
+        /// <summary>
+        /// WP4d-1：区域方案主线。<see cref="FloorSpec.ZoneDriven"/> 为 true 时 <see cref="Generate"/> 直接走这里。
+        ///
+        /// 外廓 / 核心筒 / 楼梯 / 柱网仍然由旧骨架给出（<see cref="Build"/>，只跑一次 attempt 0）：
+        /// 这几样的摆放被既有测试锁死，重写一遍没有收益。房间与走廊整体换成区域方案铺的多边形。
+        ///
+        /// 与旧路径刻意不同的地方（都是为了不让旧骨架的矩形补丁破坏区域几何）：
+        ///  · 门用 <see cref="PolyDoorPolicy"/>（多边形门），不再用 <see cref="RoomDoorPolicy"/>；
+        ///  · 不跑 CorridorBreaks / LoopInjector / AddHallBreaks / AddDoorScreens —— 它们给旧矩形房间补洞，
+        ///    在区域几何上会开出穿墙门、或把 L 形走廊切成碎块；
+        ///  · 不调 <see cref="FloorPlan.NormalizeSpaceFrames"/> —— 它会把走廊 Outline 覆盖成包围盒、
+        ///    把 Role 改回 Main/Secondary，区域几何会被抹平成轴对齐矩形。
+        /// </summary>
+        static FloorPlan GenerateZoneDriven(FloorSpec spec)
+        {
+            // WP4d-1 性能：外廓 / 核心筒 / 楼梯 / 柱网只需要一个骨架。旧路径跑 6 次是为了在多个 BSP 骨架上
+            // 挑评分最高的，但区域方案把 BSP 的房间/走廊整个丢掉，多跑 5 次只会白白重复整套生成
+            // （单层预算 550ms/块，见 02-level-design.md §11）。骨架种子仍沿用旧路径的 attempt 0。
+            System.Random shellRng = new System.Random(unchecked(spec.Seed * 6151 + 17));
+            FloorPlan best = Build(spec, shellRng);
+            // 旧 BSP 的房间 / 走廊 / 门 / 开口全部作废：区域几何重新铺。旧数据留着会让房间数翻倍、
+            // 门指向错位的走廊下标、走廊开口落在外廓外面。
+            best.Rooms.Clear();
+            best.Corridors.Clear();
+            best.ZoneBoundaries.Clear();
+            best.Landmarks.Clear();
+            best.Extractions.Clear();
+            best.ExtractionCandidates.Clear();
+            best.SpawnZones.Clear();
+            best.Props.Clear();
+            best.Signs.Clear();
+            best.LoopDoors.Clear();
+            best.CorridorOpenings.Clear();
+
+            // 主题预算由 SlicePlanner 按整局抽好塞进 spec；单层直接生成时才现场抽。
+            RaidThemePlan themes = spec.RaidThemes ?? RaidThemePlan.Draw(spec.Seed);
+            spec.RaidThemes = themes;
+
+            // 区域切分 → 边界走廊 → 区域铺地。Carve 只写 ZoneBoundaries（既有平面逐像素不变），
+            // 必须手动并进 Corridors，否则边界走廊在寻路/门/几何里都不存在。
+            System.Random zoneRng = new System.Random(unchecked(spec.Seed * 4517 + 97));
+            best.ZoneRegions = ZonePartition.Split(best, spec, zoneRng, themes);
+            ZoneConnect.Carve(best, zoneRng);
+            best.Corridors.AddRange(best.ZoneBoundaries);
+            ZoneFill.Fill(best, spec, zoneRng);
+
+            // 门：多边形策略直接吃区域走廊的 Outline；门喉会作为 ZoneSub 走廊插进 Corridors。
+            PolyDoorPolicy.Apply(best, spec, new System.Random(unchecked(spec.Seed * 7331 + 97)));
+            // WP4d-1：不调 AssignRoomTypes。它会对 <56㎡ 的房间无条件按 55/25/20 重设 Type，
+            // 而这些房间里有一部分是 PolyDoorPolicy 按 Risers 跳过、刻意没有门的；重设之后会变成
+            // "有类型但没门"的房间，语义错位。ZoneFill 在铺地时已经把所有房间的类型定好，
+            // FacilityGrammar.Assign 里 <56㎡ 的设施分流读的就是 ZoneFill 的结论。
+            FacilityGrammar.Assign(best, spec);
+
+            // 切段放在门之后：slicer 负责把跨房间的门重新挂到切出来的走廊段上。
+            CorridorSlicer.Slice(best, spec, new System.Random(unchecked(spec.Seed * 7331 + 53)));
+
+            // 掩体 / 家具：先按旧规则摆，再把落在区域几何外面的整个删掉。
+            // 房间的 Rect 只是包围盒，沿旧规则摆出来的家具有相当一部分会长在墙外。
+            System.Random propRng = new System.Random(unchecked(spec.Seed * 31 + 7));
+            CoverPlacer.Place(best, spec, propRng);
+            CoverPlacer.EnforceClearLane(best, spec);
+            FacilityGrammar.AddRoomProps(best, spec);
+            CoverPlacer.DropPropsNearDoors(best);
+            best.Props.RemoveAll(p => RoomShape.BlockedInFloor(best, p.Rect.Center)
+                || !ZonePlanBuilder.InsideSpace(best, p.Rect.Center));
+
+            AddSpawnZonesZone(best);
+            AddExtractions(best, spec, new System.Random(unchecked(spec.Seed * 9173 + 7)));
+            EnsureExtractionSpread(best, spec);
+            SignageGenerator.Populate(best);
+
+            best.Spec = spec;
             return best;
         }
 
@@ -1567,6 +1647,127 @@ namespace EscapeFromWork.LevelGen
             if (size < 2f) size = 2f;
             Vector2 center = pick.Center;
             return new RectF(center.x - size * 0.5f, center.y - size * 0.5f, size, size);
+        }
+
+        /// <summary>以内部点为中心的出生区方块（边长 ≤10m）。</summary>
+        static RectF MakeSpawnSquare(Vector2 center, float maxSize)
+        {
+            float size = Mathf.Clamp(maxSize, 2f, 10f);
+            return new RectF(center.x - size * 0.5f, center.y - size * 0.5f, size, size);
+        }
+
+        /// <summary>
+        /// WP4d-1：区域方案的出生区。区域房间/走廊是多边形，包围盒中心经常落在房间外面（L 形房间、
+        /// 绕核心筒的环廊），旧的四角锚点也常落在外廓截角外 —— 旧逻辑按 Rect 选出来的出生区
+        /// 看着「中心在外廓内」，实际却长在墙里，玩家一出生就卡住。
+        ///
+        /// 这里只接受「中心在房间/走廊 Outline 内」的候选，四角各取最近的一个；一个都找不到就把锚点
+        /// 沿对角线往层心退让重试（每次 12%）。四角选完不足 4 个时按「离已选最远」补齐。
+        /// </summary>
+        static void AddSpawnZonesZone(FloorPlan plan)
+        {
+            List<Vector2> points = new List<Vector2>();
+            List<float> sizes = new List<float>();
+            CollectSpawnPointsZone(plan, points, sizes);
+            if (points.Count == 0)
+            {
+                // 理论上走不到（区域铺地至少几百个房间/走廊）。真到了就退回旧逻辑，别让整层没有出生区。
+                AddSpawnZones(plan, plan.Spec);
+                return;
+            }
+
+            RectF bounds = plan.Bounds;
+            Vector2 center = bounds.Center;
+            Vector2[] corners =
+            {
+                new Vector2(bounds.X + 14f, bounds.Y + 14f),
+                new Vector2(bounds.XMax - 14f, bounds.Y + 14f),
+                new Vector2(bounds.X + 14f, bounds.YMax - 14f),
+                new Vector2(bounds.XMax - 14f, bounds.YMax - 14f),
+            };
+
+            plan.SpawnZones.Clear();
+            List<int> used = new List<int>();
+            // 同层队伍要保持间距；先按 24m 挑，实在没有就放开，宁可挤一点也不能少于 4 个。
+            const float MinSeparation = 24f;
+            for (int c = 0; c < corners.Length; c++)
+            {
+                int best = -1;
+                for (int step = 0; step <= 6 && best < 0; step++)
+                {
+                    Vector2 anchor = Vector2.Lerp(corners[c], center, step * 0.12f);
+                    best = NearestSpawnPoint(points, used, anchor, used.Count > 0 ? MinSeparation : 0f);
+                }
+                // 退让 7 次仍找不到（角上 24m 间距太苛刻），才放开间距；再不行就退回层心方向。
+                if (best < 0) best = NearestSpawnPoint(points, used, center, 0f);
+                if (best < 0) continue;
+                used.Add(best);
+                plan.SpawnZones.Add(MakeSpawnSquare(points[best], sizes[best]));
+            }
+
+            // 不足 4 个时最远点补齐：测试要求每层 ≥4 个出生区。
+            while (plan.SpawnZones.Count < corners.Length)
+            {
+                int pick = -1;
+                float best = -1f;
+                for (int i = 0; i < points.Count; i++)
+                {
+                    if (used.Contains(i)) continue;
+                    float nearest = float.MaxValue;
+                    for (int s = 0; s < plan.SpawnZones.Count; s++)
+                        nearest = Mathf.Min(nearest, Vector2.Distance(points[i], plan.SpawnZones[s].Center));
+                    if (nearest > best) { best = nearest; pick = i; }
+                }
+                if (pick < 0) break;
+                used.Add(pick);
+                plan.SpawnZones.Add(MakeSpawnSquare(points[pick], sizes[pick]));
+            }
+        }
+
+        /// <summary>最近的未用候选点；<paramref name="minSeparation"/> &gt; 0 时跳过离已选点太近的。</summary>
+        static int NearestSpawnPoint(List<Vector2> points, List<int> used, Vector2 anchor, float minSeparation)
+        {
+            int best = -1;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < points.Count; i++)
+            {
+                if (used.Contains(i)) continue;
+                float d = Vector2.Distance(points[i], anchor);
+                if (minSeparation > 0f)
+                {
+                    bool tooClose = false;
+                    for (int u = 0; u < used.Count; u++)
+                        if (Vector2.Distance(points[i], points[used[u]]) < minSeparation) { tooClose = true; break; }
+                    if (tooClose) continue;
+                }
+                if (d < bestDist) { bestDist = d; best = i; }
+            }
+            return best;
+        }
+
+        /// <summary>收集「内部点」候选：房间优先，再走廊；每个候选带一个 ≤10m 的出生区边长。</summary>
+        static void CollectSpawnPointsZone(FloorPlan plan, List<Vector2> points, List<float> sizes)
+        {
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Room room = plan.Rooms[i];
+                if (room.Rect.W < 4f || room.Rect.H < 4f) continue;
+                Vector2 p;
+                if (!ZonePlanBuilder.RoomInterior(room, out p)) continue;
+                if (plan.Envelope != null && !FloorEnvelope.Contains(plan.Envelope.Outline, p)) continue;
+                points.Add(p);
+                sizes.Add(Mathf.Min(10f, Mathf.Min(room.Rect.W, room.Rect.H) - 0.4f));
+            }
+            for (int i = 0; i < plan.Corridors.Count; i++)
+            {
+                Corridor c = plan.Corridors[i];
+                if (c.Rect.W < 4f || c.Rect.H < 4f) continue;
+                Vector2 p;
+                if (!ZonePlanBuilder.CorridorInterior(c, out p)) continue;
+                if (plan.Envelope != null && !FloorEnvelope.Contains(plan.Envelope.Outline, p)) continue;
+                points.Add(p);
+                sizes.Add(Mathf.Min(10f, Mathf.Min(c.Rect.W, c.Rect.H) - 0.4f));
+            }
         }
 
         /// <summary>

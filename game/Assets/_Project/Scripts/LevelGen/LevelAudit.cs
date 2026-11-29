@@ -544,6 +544,10 @@ namespace EscapeFromWork.LevelGen
                     Corridor c = plan.Corridors[i];
                     if (Mathf.Min(c.Rect.W, c.Rect.H) < MinRunWidth) continue;
                     // WP3: 斜向走廊需要按 Outline 铺骨架，等几何真正出现斜边时再改（现在改会打破 fixture）。
+                    // WP5 债务：区域方案（ZoneDriven）的走廊是 L 形折线多边形，这里仍按 c.Rect 盖章，
+                    // 会把短边补成长直段、并顺带补出并不存在的侧向出口，LongestCorridor / MissingSideExits
+                    // 因此偏乐观。正解是按 Outline 逐格盖章，但那会移动所有历史 fixture 的基线，
+                    // 属于 WP5 的骨架重构范围，本次只留注释、不改逻辑。
                     Stamp(mask, cols, rows, origin, cell, c.Rect);
                 }
             int changed;

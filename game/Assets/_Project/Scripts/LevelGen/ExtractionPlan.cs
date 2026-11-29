@@ -176,7 +176,8 @@ namespace EscapeFromWork.LevelGen
             for (int k = 0; k < kinds.Length; k++)
             {
                 Vector2 position;
-                int[] rejects = new int[12];
+                // 13 = 12 种旧拒因 + WP4d-1 新增的「格心不在房间/走廊 Outline 内」。
+                int[] rejects = new int[13];
                 float[] probe = free ? new float[6] : null;
                 if (!TryPlace(raid, floor, owner, free, kinds[k], selected, grid, walls, spawnWalk, rejects, probe, rng, out position))
                     throw new System.InvalidOperationException("No legal extraction position on F" + (floorSlot + 1) + " for " + kinds[k]
@@ -252,8 +253,15 @@ namespace EscapeFromWork.LevelGen
                 if (score > bestScore) { bestScore = score; selectedBest = p; }
             };
             // 房间中心是最可靠的“墙已挡住对端视线”候选；4m 网格可能完全漏掉小房间。
+            // WP4d-1：区域方案用房间内部点（Outline 质心 / 采样点）代替包围盒中心，
+            // 否则种子点本身就在墙里，会被 Usable 的 Outline 判定整批拒掉。
+            bool zoneDriven = floor.Plan.Spec != null && floor.Plan.Spec.ZoneDriven;
             for (int i = 0; i < floor.Plan.Rooms.Count; i++)
-                if (floor.IsOpen(floor.Plan.Rooms[i].Rect.Center)) consider(floor.Plan.Rooms[i].Rect.Center);
+            {
+                Vector2 roomSeed = floor.Plan.Rooms[i].Rect.Center;
+                if (zoneDriven) ZonePlanBuilder.RoomInterior(floor.Plan.Rooms[i], out roomSeed);
+                if (floor.IsOpen(roomSeed)) consider(roomSeed);
+            }
             for (float y = bounds.Y + 2f; y <= bounds.YMax - 2f; y += 2f)
             for (float x = bounds.X + 2f; x <= bounds.XMax - 2f; x += 2f)
                 consider(new Vector2(x, y));
@@ -296,6 +304,10 @@ namespace EscapeFromWork.LevelGen
             if (!floor.IsOpen(p)) return 2;
             if (!grid.IsWalkable(grid.X(p.x), grid.Y(p.y))) return 3;
             if (plan.Envelope != null && !FloorEnvelope.Contains(plan.Envelope.Outline, p)) return 4;
+            // WP4d-1：区域方案的房间/走廊是多边形，而 FloorValidator 的栅格仍按房间包围盒盖章
+            // （WP2b 把旧口径冻结了，这里不改它），所以格心还要单独按 Outline 判一次，
+            // 否则撤离点会落在 L 形房间的「包围盒角落」——那地方是墙。
+            if (plan.Spec != null && plan.Spec.ZoneDriven && !ZonePlanBuilder.InsideSpace(plan, p)) return 12;
             for (int i = 0; i < plan.Stairs.Count; i++) if (rect.Overlaps(plan.Stairs[i].Inflate(1f))) return 5;
             if (rect.Overlaps(plan.Core.Inflate(1f))) return 6;
             for (int i = 0; i < plan.SpawnZones.Count; i++) if (rect.Overlaps(plan.SpawnZones[i].Inflate(1f))) return 7;

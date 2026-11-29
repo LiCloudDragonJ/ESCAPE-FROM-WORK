@@ -95,12 +95,26 @@ namespace EscapeFromWork.LevelGen
 
         public static RaidPlan Generate(int seed)
         {
-            return Generate(seed, FloorCount);
+            return Generate(seed, FloorCount, false);
+        }
+
+        public static RaidPlan Generate(int seed, int floorCount)
+        {
+            return Generate(seed, floorCount, false);
+        }
+
+        /// <summary>
+        /// WP4d-1：整局走区域管线。单层由 <see cref="FloorGenerator"/> 的 ZoneDriven 分支铺成多边形房间/走廊，
+        /// 这里的切片、带宽、撤离规划口径完全不变（沿用旧的 Rect 带宽）。
+        /// </summary>
+        public static RaidPlan Generate(int seed, bool zoneDriven)
+        {
+            return Generate(seed, FloorCount, zoneDriven);
         }
 
         const int FloorCount = 4;
 
-        public static RaidPlan Generate(int seed, int floorCount)
+        public static RaidPlan Generate(int seed, int floorCount, bool zoneDriven)
         {
             if (floorCount != FloorCount)
                 throw new System.ArgumentException("R11 raid is fixed at exactly four floors", "floorCount");
@@ -124,6 +138,7 @@ namespace EscapeFromWork.LevelGen
                 spec.WorldFloor = startFloor + i;
                 spec.Band = FloorBand.Tower;
                 spec.UseStairGraph = true;
+                spec.ZoneDriven = zoneDriven;
                 spec.CoreRect = raid.StairGraph.ElevatorForFloor(i);
                 spec.StairRects.AddRange(raid.StairGraph.StairsOnFloor(i));
                 FloorPlan plan = FloorGenerator.Generate(spec);
@@ -147,8 +162,13 @@ namespace EscapeFromWork.LevelGen
                 }
             }
 
+            // WP4d-1：区域方案不重排出生区。区域切片的 Open 带常常只剩一条 200×22 的横带
+            // （区域房间是整块多边形，Layout 仍按旧 Rect 口径切带），四个出生区一旦被锚点收进带内，
+            // 免费撤离点的「离对端出生区 ≥80m 可步行」硬约束就无解 —— seed 7 的 F4 实测全层最远步行 76m。
+            // AddSpawnZonesZone 已把出生区铺在四角、且中心都在房间/走廊 Outline 内，先保持这个分布，
+            // 带宽与出生区口径的统一留给 WP5 的切片重构。
             for (int i = 0; i < FloorCount; i++)
-                if (i == 0 || i == FloorCount - 1) ReseatSpawnZones(raid.Floors[i]);
+                if (!zoneDriven && (i == 0 || i == FloorCount - 1)) ReseatSpawnZones(raid.Floors[i], false);
 
             raid.PlayableArea = 0f;
             for (int i = 0; i < FloorCount; i++) raid.PlayableArea += raid.Floors[i].PlayableArea;
@@ -163,25 +183,35 @@ namespace EscapeFromWork.LevelGen
         /// 既让玩家出生在不可达区域，也让对端免费撤离点的 80m 预算被幽灵出生区吃掉。
         /// 每端 2 个出生区，保留 4 区的容量与同层队伍间距，同时给带走半层的撤离点留出步行余量。
         /// </summary>
-        static void ReseatSpawnZones(SliceFloor floor)
+        static void ReseatSpawnZones(SliceFloor floor, bool zoneDriven)
         {
             FloorPlan plan = floor.Plan;
             RectF band = floor.Band;
             List<RectF> pool = new List<RectF>();
+            List<Vector2> centers = new List<Vector2>();
             for (int i = 0; i < plan.Rooms.Count; i++)
             {
-                RectF r = plan.Rooms[i].Rect;
+                Room room = plan.Rooms[i];
+                RectF r = room.Rect;
                 if (r.W < 4f || r.H < 4f) continue;
-                if (!floor.IsOpen(r.Center)) continue;
-                if (plan.Envelope != null && !FloorEnvelope.Contains(plan.Envelope.Outline, r.Center)) continue;
+                Vector2 c = r.Center;
+                // WP4d-1：区域房间是多边形，包围盒中心可能落在墙里；出生区必须以内部点为准。
+                if (zoneDriven && !ZonePlanBuilder.RoomInterior(room, out c)) continue;
+                if (!floor.IsOpen(c)) continue;
+                if (plan.Envelope != null && !FloorEnvelope.Contains(plan.Envelope.Outline, c)) continue;
                 pool.Add(r);
+                centers.Add(c);
             }
             for (int i = 0; i < plan.Corridors.Count; i++)
             {
-                RectF r = plan.Corridors[i].Rect;
+                Corridor corridor = plan.Corridors[i];
+                RectF r = corridor.Rect;
                 if (r.W < 4f || r.H < 4f) continue;
-                if (!floor.IsOpen(r.Center)) continue;
+                Vector2 c = r.Center;
+                if (zoneDriven && !ZonePlanBuilder.CorridorInterior(corridor, out c)) continue;
+                if (!floor.IsOpen(c)) continue;
                 pool.Add(r);
+                centers.Add(c);
             }
             if (pool.Count < 4) return;
 
@@ -204,12 +234,12 @@ namespace EscapeFromWork.LevelGen
                 for (int i = 0; i < pool.Count; i++)
                 {
                     if (used.Contains(i)) continue;
-                    float d = Vector2.Distance(pool[i].Center, anchors[a]);
+                    float d = Vector2.Distance(centers[i], anchors[a]);
                     if (d < bestDist) { bestDist = d; best = i; }
                 }
                 if (best < 0) continue;
                 used.Add(best);
-                chosen.Add(MakeSpawnRect(pool[best]));
+                chosen.Add(MakeSpawnRect(pool[best], centers[best]));
             }
             if (chosen.Count != 4) return;
 
@@ -219,9 +249,14 @@ namespace EscapeFromWork.LevelGen
 
         static RectF MakeSpawnRect(RectF pick)
         {
+            return MakeSpawnRect(pick, pick.Center);
+        }
+
+        /// <summary>以内部点为中心的出生区方块（边长 ≤10m）。</summary>
+        static RectF MakeSpawnRect(RectF pick, Vector2 center)
+        {
             float size = Mathf.Min(10f, Mathf.Min(pick.W - 0.4f, pick.H - 0.4f));
             if (size < 2f) size = 2f;
-            Vector2 center = pick.Center;
             return new RectF(center.x - size * 0.5f, center.y - size * 0.5f, size, size);
         }
 

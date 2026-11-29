@@ -1,3 +1,5 @@
+using UnityEngine;
+
 namespace EscapeFromWork.LevelGen
 {
     /// <summary>
@@ -83,6 +85,74 @@ namespace EscapeFromWork.LevelGen
         public static FloorPlan BuildWithDoors(int seed)
         {
             return Build(seed);
+        }
+
+        // ---- WP4d-1：区域几何的「点在空间内」判定 ---------------------------------
+        //
+        // 旧骨架的房间是 Rect、走廊是 Rect，下游（出生区、撤离点、掩体过滤）全用 Rect.Contains 判可走。
+        // 区域方案里房间/走廊是真实多边形，Rect 只是包围盒：L 形房间的包围盒会把房间外面那一块也算进去，
+        // 出生点和撤离点就会落在墙里（症状是「点位合法但根本走不到」）。所以这里统一按 Outline 判，
+        // 只有没有 Outline 的走廊（门喉）才退回包围盒。
+
+        /// <summary>点是否落在某个房间/走廊内部（没有 Outline 的空间退回包围盒）。</summary>
+        public static bool InsideSpace(FloorPlan plan, Vector2 p)
+        {
+            if (plan == null) return false;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+                if (RoomContains(plan.Rooms[i], p)) return true;
+            for (int i = 0; i < plan.Corridors.Count; i++)
+                if (CorridorContains(plan.Corridors[i], p)) return true;
+            return false;
+        }
+
+        /// <summary>房间包含判定：先包围盒粗筛（几百个房间逐点做多边形测试太慢），再按 Outline 精确判。</summary>
+        public static bool RoomContains(Room room, Vector2 p)
+        {
+            if (!room.Rect.Contains(p)) return false;
+            if (room.Outline == null || room.Outline.Length < 3) return true;
+            return PolyGeom.Contains(room.Outline, p);
+        }
+
+        /// <summary>走廊包含判定，同 <see cref="RoomContains"/>。</summary>
+        public static bool CorridorContains(Corridor corridor, Vector2 p)
+        {
+            if (!corridor.Rect.Contains(p)) return false;
+            if (corridor.Outline == null || corridor.Outline.Length < 3) return true;
+            return PolyGeom.Contains(corridor.Outline, p);
+        }
+
+        /// <summary>
+        /// 房间内部点：优先用 Outline 质心；凹多边形的质心可能落在房间外面，那就按包围盒网格采样。
+        /// 没有 Outline 的房间（理论上只有旧骨架）直接返回包围盒中心。
+        /// </summary>
+        public static bool RoomInterior(Room room, out Vector2 point)
+        {
+            point = room.Rect.Center;
+            if (room.Outline == null || room.Outline.Length < 3) return true;
+            return InteriorOf(room.Outline, room.Rect, ref point);
+        }
+
+        /// <summary>走廊内部点，同 <see cref="RoomInterior"/>。</summary>
+        public static bool CorridorInterior(Corridor corridor, out Vector2 point)
+        {
+            point = corridor.Rect.Center;
+            if (corridor.Outline == null || corridor.Outline.Length < 3) return true;
+            return InteriorOf(corridor.Outline, corridor.Rect, ref point);
+        }
+
+        /// <summary>多边形内部一点：质心 → 5×5 包围盒采样；找不到返回 false（point 留在包围盒中心）。</summary>
+        static bool InteriorOf(Vector2[] outline, RectF bounds, ref Vector2 point)
+        {
+            Vector2 c = PolyGeom.Centroid(outline);
+            if (PolyGeom.Contains(outline, c)) { point = c; return true; }
+
+            for (int iy = 1; iy <= 4; iy++)
+            for (int ix = 1; ix <= 4; ix++)
+            {
+                Vector2 q = new Vector2(bounds.X + bounds.W * ix / 5f, bounds.Y + bounds.H * iy / 5f);
+                if (PolyGeom.Contains(outline, q)) { point = q; return true; }
+            }
+            return false;
         }
     }
 }
