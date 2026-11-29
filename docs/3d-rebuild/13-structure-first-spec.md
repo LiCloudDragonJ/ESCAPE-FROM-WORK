@@ -256,6 +256,19 @@ WP4 不能一次切换：几何、门、走廊切段三件事任何一件没跟�
 
 **4d-2 白盒进游戏**：`FloorSpec.ZoneDriven = true` 时 `TowerRuntime.Initialize` 走区域管线；`FloorGeometry.UsePolyWalls = true`（`PolyWallBuilder` 已交付 4e-1，旧 `CollectWallBoxes` 保留为开关关闭路径）；`CollectVoidBoxes` 的多边形分支（4e-2 已交付）同时打开。验收：`TowerTest` 四层白盒截图能看出斜墙、房间格、走廊带；`ZoneDriven=false` 时旧 6 图与 `tower-plan-f3.png` 字节不变。
 
+### WP4 下游 `Room.Rect` 消费者清单（4d-2 必改，2026-11-29 grep）
+
+区域方案的房间是旋转多边形，`Rect` 只是 AABB。以下点位一律改成"点测试走 `Outline`、粗筛走 `Rect`"，并用 `plan.Spec.ZoneDriven` 分流，保证旧路径字节不变：
+
+- `FloorTypes.cs:267-268` `RoomShape.Blocked(room.Rect, room.Cuts, p)` → 新增 `Contains(Room, p)`：有 `Outline` 用 `PolyGeom.Contains`，否则走旧 Rect + Cuts
+- `LevelAudit.cs:133/134`（视线采样）、`:348-351`（房间标签）、`:722`（房间中心）同上
+- `FloorGeometry.cs:275` `FloorEnvelope.ClipRect(plan.Envelope, room.Rect)` 出地板多边形、`:279/:299` 板/踢脚 → 有 `Outline` 时直接用 `Outline`（AABB 裁出来的地板会溢出到邻房）
+- `FloorGeometry.cs:1123` `RoomShape.CutWall(room.Rect, cut, …)` 只对旧路径的切角生效，区域方案房间没有 `Cuts`
+- `FacilityGrammar.cs:430/479/518` 家具内缩与落位 → `Outline` 内缩用 `DistanceToEdge ≥ 0.15`，落位判 `Contains(Outline)`
+- `ExtractionPlan.cs:339` 候选按 `room.Rect.Center` 且 `AreaOf(room) ≥ 60` → 中心改 `PolyGeom.Centroid(Outline)`，`AreaOf` 已按 Outline（`FloorTypes.cs:276`）
+- `CorridorSlicer.cs:424/483` 与房间相交判定 → 用 `PolyGeom.IntersectConvex` 面积（AABB 相交会把斜房误判成挡路）
+- `RoomDoorPolicy` 整体退役（4c 接管），不再需要改
+
 ### WP4 小区域与服务房（cal6 后新发现，接 4a/4d 之间）
 
 cal6 实测：seed1 的 z4（1644㎡ gallery）只剩 1 间 Normal 房 + 10 Riser + 7 Storage —— 主街 13.6% + 带网切掉一层后，剩余形状几乎全是楔形。这不是"参数没调好"，是**小区被主街+带网同时吃掉的必然结果**。规则：
