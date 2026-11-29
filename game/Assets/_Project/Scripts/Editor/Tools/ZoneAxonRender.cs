@@ -32,8 +32,8 @@ namespace EscapeFromWork.EditorTools
         const float Sin35 = 0.57357644f;
         /// <summary>v 里 (x+z) 的纵向压缩：0.5，配合 sin35 得到经典 2:1 轴测。</summary>
         const float VertSquash = 0.5f;
-        /// <summary>1m 高度折算多少 v（越高越往上）。</summary>
-        const float HeightLift = 1.2f;
+        /// <summary>1m 高度折算多少 v（越高越往上）。1.5 让 1.2–2.4m 的墙在整层图上还能看出是立体的。</summary>
+        const float HeightLift = 1.5f;
 
         // ---- 深度 / 剔除常量 ----
 
@@ -55,9 +55,9 @@ namespace EscapeFromWork.EditorTools
         /// <summary>过渡带地板抬起高度（m）：压在房间/走廊地板上方，不会被盖住。</summary>
         public const float TransitionLift = 0.02f;
         /// <summary>墙侧面相对地板色的压暗系数。</summary>
-        public const float WallSideScale = 0.55f;
-        /// <summary>墙顶面相对地板色的压暗系数。</summary>
-        public const float WallTopScale = 0.8f;
+        public const float WallSideScale = 0.78f;
+        /// <summary>墙顶面相对地板色的压暗系数：顶面就是玩家看到的地面，压太暗整张图会糊成一块。</summary>
+        public const float WallTopScale = 1.02f;
         /// <summary>画布四周留白（px）。</summary>
         public const int Margin = 40;
 
@@ -169,10 +169,23 @@ namespace EscapeFromWork.EditorTools
 
         static Color32 Shade(Color32 c, float k)
         {
+            // 全局增益：所有面色统一提亮，避免深色主题（房间 #243742）在深底上糊成一片。
+            k *= 1.3f;
             return new Color32(
                 (byte)Mathf.Clamp(Mathf.RoundToInt(c.r * k), 0, 255),
                 (byte)Mathf.Clamp(Mathf.RoundToInt(c.g * k), 0, 255),
                 (byte)Mathf.Clamp(Mathf.RoundToInt(c.b * k), 0, 255),
+                255);
+        }
+
+        /// <summary>朝一个亮色线性插值：房间地板用它提亮，才分得清"房间面"和"走廊带"。</summary>
+        static Color32 Lighten(Color32 c, float t)
+        {
+            Color32 to = new Color32(226, 231, 238, 255);
+            return new Color32(
+                (byte)Mathf.RoundToInt(Mathf.Lerp(c.r, to.r, t)),
+                (byte)Mathf.RoundToInt(Mathf.Lerp(c.g, to.g, t)),
+                (byte)Mathf.RoundToInt(Mathf.Lerp(c.b, to.b, t)),
                 255);
         }
 
@@ -237,9 +250,10 @@ namespace EscapeFromWork.EditorTools
                     Room room = plan.Rooms[i];
                     Vector2[] outline = OutlineOf(room.Outline, room.Rect);
                     if (outline == null) continue;
-                    Color32 floorCol = RoomColor(room.Type);
+                    // 房间地板提亮到接近纸白：墙是深色的，房间面才看得见；主廊那圈灰带靠对比跳出来。
+                    Color32 floorCol = Lighten(RoomColor(room.Type), 0.62f);
                     AddPoly(outline, 0f, floorCol, float.NaN);
-                    AddWalls(outline, RoomWallHeight, floorCol);
+                    AddWalls(outline, RoomWallHeight, Shade(floorCol, 0.42f));
                 }
 
                 // 3) 走廊：地板 + 薄墙；主廊墙高 1.6m。

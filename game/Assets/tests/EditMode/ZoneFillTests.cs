@@ -109,6 +109,17 @@ namespace EscapeFromWork.Tests
             return false;
         }
 
+        /// <summary>cal6：并查集查找（走廊连通分量用）。</summary>
+        static int Find(int[] parent, int i)
+        {
+            while (parent[i] != i)
+            {
+                parent[i] = parent[parent[i]];
+                i = parent[i];
+            }
+            return i;
+        }
+
         /// <summary>cal3：带网里被区域凸块切开的走廊片，端头与同一带的其他片首尾相接。</summary>
         static bool JoinsNeighbour(Corridor c, List<Corridor> peers)
         {
@@ -364,21 +375,54 @@ namespace EscapeFromWork.Tests
                 // 所以允许少量死胡同（≤25%），要求是：每区至少一片接出去，且大部分片是连通的。
                 int attached = 0;
                 int onEdge = 0;
+                bool[] attachedFlag = new bool[mine.Count];
+                bool[] edgeFlag = new bool[mine.Count];
+                for (int i = 0; i < mine.Count; i++)
+                {
+                    attachedFlag[i] = AttachesToBoundary(plan, mine[i]);
+                    edgeFlag[i] = !attachedFlag[i] && EndsOnPieceEdge(zone, mine[i]);
+                    if (attachedFlag[i]) attached++;
+                    else if (edgeFlag[i]) onEdge++;
+                }
+
+                // 死胡同按"连通分量"算：同一分量里只要有一片接到边界走廊、或有端头停在区域边界，
+                // 整条支廊就是可达的；剩下那些整体悬空的分量才算死胡同。
+                int[] parent = new int[mine.Count];
+                for (int i = 0; i < parent.Length; i++) parent[i] = i;
+                for (int i = 0; i < mine.Count; i++)
+                {
+                    for (int j = i + 1; j < mine.Count; j++)
+                    {
+                        if (!PolyGeom.FindSharedEdge(mine[i].Outline, mine[j].Outline, 0.2f, 1f).HasValue) continue;
+                        int ri = Find(parent, i);
+                        int rj = Find(parent, j);
+                        if (ri != rj) parent[ri] = rj;
+                    }
+                }
                 int loose = 0;
                 System.Text.StringBuilder looseInfo = new System.Text.StringBuilder();
                 for (int i = 0; i < mine.Count; i++)
                 {
-                    if (AttachesToBoundary(plan, mine[i])) { attached++; continue; }
-                    if (EndsOnPieceEdge(zone, mine[i])) onEdge++;
-                    if (JoinsNeighbour(mine[i], mine)) continue;
-                    // 短于 8m 的孤立支廊段是"端头收尾"的小舌头，不算死胡同；真正耗人的是长走廊断在半空。
-                    if (mine[i].Length < 8f) continue;
-                    loose++;
-                    looseInfo.Append(" [").Append(i)
-                        .Append(" ").Append(mine[i].Role)
-                        .Append(" L=").Append(mine[i].Length.ToString("F1"))
-                        .Append(" W=").Append(mine[i].Width.ToString("F1"))
-                        .Append("]");
+                    if (Find(parent, i) != i) continue;
+                    bool reachable = false;
+                    for (int j = 0; j < mine.Count; j++)
+                    {
+                        if (Find(parent, j) != i) continue;
+                        if (attachedFlag[j] || edgeFlag[j]) { reachable = true; break; }
+                    }
+                    if (reachable) continue;
+                    for (int j = 0; j < mine.Count; j++)
+                    {
+                        if (Find(parent, j) != i) continue;
+                        // 短于 8m 的孤立支廊段是"端头收尾"的小舌头，不算死胡同。
+                        if (mine[j].Length < 8f) continue;
+                        loose++;
+                        looseInfo.Append(" [").Append(j)
+                            .Append(" ").Append(mine[j].Role)
+                            .Append(" L=").Append(mine[j].Length.ToString("F1"))
+                            .Append(" W=").Append(mine[j].Width.ToString("F1"))
+                            .Append("]");
+                    }
                 }
                 Assert.LessOrEqual(loose, Mathf.CeilToInt(mine.Count * 0.25f),
                     Tag(seed) + "区域 " + z + " 有太多既不接边界也不接邻片的死胡同走廊："

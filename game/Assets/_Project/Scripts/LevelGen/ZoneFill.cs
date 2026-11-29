@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 namespace EscapeFromWork.LevelGen
@@ -48,6 +48,14 @@ namespace EscapeFromWork.LevelGen
             /// <summary>本区 Storage 房（临街但不合办公房形状的畸形间）的数量与面积（㎡）。</summary>
             public int Storages;
             public float StorageArea;
+            /// <summary>cal6：主街折线段数（2–3）。</summary>
+            public int MainSegments;
+            /// <summary>cal6：主街最长直线段 / 区域主轴长，应 ≤ 0.7。</summary>
+            public float MainLongestShare;
+            /// <summary>cal6：主街折点处的最大转角（度），应 ≥ 12。</summary>
+            public float MainBendDeg;
+            /// <summary>本区房间在 plan.Rooms 里的起始下标（cal6：全层 Riser 兜底吸收用）。</summary>
+            public int RoomFirst;
         }
 
         /// <summary>碎片判据：最小净宽（m）与最小面积（㎡），来自规格 4a 第 6 条。</summary>
@@ -149,6 +157,53 @@ namespace EscapeFromWork.LevelGen
                 FillZone(plan, spec, rng, z, ref stats);
                 _lastStats.Add(stats);
             }
+
+            AbsorbFloorRisers(plan);
+        }
+
+        /// <summary>
+        /// cal6 全层兜底：单区 10% 的 Riser 上限只能在本区走廊还有预算时才吸得动，
+        /// 小区域（走廊已快顶到 20%）会留一堆紫色补丁。这里按全层口径再吸一轮：
+        /// 总 Riser 面积超过总凸块面积 10% 时，从走廊预算还有余量的区里继续并。
+        /// </summary>
+        static void AbsorbFloorRisers(FloorPlan plan)
+        {
+            float totalRiser = 0f, totalPiece = 0f;
+            for (int z = 0; z < _lastStats.Count; z++)
+            {
+                totalRiser += _lastStats[z].RiserArea;
+                totalPiece += _lastStats[z].PieceArea;
+            }
+            float cap = 0.10f * Mathf.Max(1f, totalPiece);
+            float excess = totalRiser - cap;
+            if (excess <= 0f) return;
+
+            for (int z = 0; z < _lastStats.Count && excess > 0f; z++)
+            {
+                ZoneFillStats st = _lastStats[z];
+                if (st.Risers <= 0 || st.PieceArea < 1f) continue;
+
+                int corrFirst = st.CorridorFirst;
+                int corrEnd = corrFirst + st.CorridorsPerZone;
+                float corrArea = 0f;
+                for (int c = corrFirst; c < corrEnd && c < plan.Corridors.Count; c++)
+                {
+                    Corridor cc = plan.Corridors[c];
+                    if (cc.Outline != null && cc.Outline.Length >= 3) corrArea += PolyGeom.Area(cc.Outline);
+                }
+                float budget = CorridorShareMax * Mathf.Max(1f, st.PieceArea);
+                if (budget <= corrArea + 1f) continue;
+
+                float need = Mathf.Min(excess, budget - corrArea);
+                float absorbed = AbsorbRisers(plan, st.RoomFirst, corrFirst, corrEnd, need, budget,
+                    ref st.Risers, ref st.Rooms);
+                if (absorbed > 0f)
+                {
+                    st.RiserArea = Mathf.Max(0f, st.RiserArea - absorbed);
+                    _lastStats[z] = st;
+                    excess -= absorbed;
+                }
+            }
         }
 
         /// <summary>
@@ -183,7 +238,12 @@ namespace EscapeFromWork.LevelGen
         static void FillZone(FloorPlan plan, FloorSpec spec, System.Random rng, int zoneIndex, ref ZoneFillStats stats)
         {
             Zone zone = plan.ZoneRegions[zoneIndex];
-            if (zone.Pieces == null || zone.Pieces.Count == 0) return;
+            if (zone.Pieces == null || zone.Pieces.Count == 0)
+            {
+                stats.RoomFirst = plan.Rooms.Count;
+                stats.CorridorFirst = plan.Corridors.Count;
+                return;
+            }
 
             // ---- 1. 局部坐标系：面积加权质心 + 绕 +Y 旋转 -Zone.Yaw ----
             float pieceArea = 0f;
@@ -266,7 +326,8 @@ namespace EscapeFromWork.LevelGen
                             // 大厅只按面积/短边降级（大厅可以窄长，不受办公房的 8m×30m/1:3 形状约束）。
                             PolyGeom.OrientedRect hallFit = PolyGeom.FitOrientedRect(frag);
                             bool svc = fa < MinNormalRoomArea
-                                || Mathf.Min(hallFit.Length, hallFit.Width) < MinNormalRoomWidth + 2.9f;
+                                || Mathf.Min(hallFit.Length, hallFit.Width) < MinNormalRoomWidth + 2.9f
+                                || PolyGeom.InscribedWidth(frag) < MinRoomShortSideFor(fa);
                             AddRoom(plan, frame, frag, hall.Dir, zoneIndex,
                                 svc ? FacilityKind.Riser : zone.LandmarkKind,
                                 svc ? RoomType.Riser : RoomType.Normal, zone.Yaw);
@@ -296,7 +357,7 @@ namespace EscapeFromWork.LevelGen
                 }
             }
 
-            // ---- 3. 区内走廊：按 spacing 铺"带网"，每条带裁到区域内 ----
+            // ---- 3. 区内走廊：折线主街 + 子块各自的平行支廊（cal6） ----
             // cal3：只要片长 ≥3m、片宽 ≥1.2m 就收；不再要求"两端都真落在区域边界上"，否则斜区一条带都留不住。
             FloorGrammar gram = GrammarLibrary.Has(zone.Grammar)
                 ? GrammarLibrary.Get(zone.Grammar)
@@ -305,12 +366,16 @@ namespace EscapeFromWork.LevelGen
             int zoneCorridors = 0;
             int mainBands = 0;
             int subBands = 0;
+            int mainSegments = 0;
+            float mainLongestShare = 0f;
+            float mainBendDeg = 0f;
             if (pieces.Count > 0)
             {
-                // cal4：一组同向平行支廊（2.7m ZoneSub）+ 一条贯穿全区的主廊（4.8m ZoneMain）。
-                // 不再有第二套垂直带、也不再单独补出口短廊：主廊沿长轴两端各多伸 4m，天然顶到区域边界与边界走廊上。
-                pieces = AddCorridorNet(plan, frame, pieces, boundaries, anchors, gram.CorridorSpacing, ZoneSubWidth, ZoneMainWidth,
-                    ref covered, ref corridors, ref zoneCorridors, out mainBands, out subBands);
+                // cal6：主街做成 2–3 段折线（12°–35° 转折、折点 5×5 节点），
+                // 支廊按主街切出来的子块各自铺（每块自己的最长边方向、间距 20–26m）。
+                pieces = AddCorridorNet(plan, frame, pieces, boundaries, anchors, rng, gram.CorridorSpacing, ZoneSubWidth, ZoneMainWidth,
+                    ref covered, ref corridors, ref zoneCorridors, out mainBands, out subBands,
+                    out mainSegments, out mainLongestShare, out mainBendDeg);
             }
 
             // 局部系里所有"可临街"的面：本区刚挖出来的区内走廊 + 区域边界走廊轮廓。
@@ -426,6 +491,24 @@ namespace EscapeFromWork.LevelGen
                 }
             }
 
+            // cal6 兜底：Riser 面积还超 10% 时，把最大的几块并回相邻走廊（走廊占比仍卡 20%）。
+            float riserCap = 0.10f * Mathf.Max(1f, stats.PieceArea);
+            if (riserSum > riserCap && riserRooms > 0)
+            {
+                float corrArea = 0f;
+                for (int c = corridorStart; c < plan.Corridors.Count; c++)
+                {
+                    Corridor cc = plan.Corridors[c];
+                    if (cc.Outline != null && cc.Outline.Length >= 3) corrArea += PolyGeom.Area(cc.Outline);
+                }
+                float corrBudget = Mathf.Max(0f, CorridorShareMax * Mathf.Max(1f, stats.PieceArea));
+                if (corrBudget > corrArea)
+                {
+                    riserSum -= AbsorbRisers(plan, roomsStart, corridorStart, plan.Corridors.Count,
+                        riserSum - riserCap, corrBudget, ref riserRooms, ref rooms);
+                }
+            }
+
             stats.Rooms = rooms;
             stats.Corridors = corridors;
             stats.CoveredArea = covered;
@@ -439,7 +522,11 @@ namespace EscapeFromWork.LevelGen
             stats.FrontageRatio = normalRooms > 0 ? withFrontage / (float)normalRooms : 0f;
             stats.MainBands = mainBands;
             stats.SubBands = subBands;
+            stats.MainSegments = mainSegments;
+            stats.MainLongestShare = mainLongestShare;
+            stats.MainBendDeg = mainBendDeg;
             stats.CorridorFirst = corridorStart;
+            stats.RoomFirst = roomsStart;
         }
 
         // ================================================================ 地标大厅
@@ -752,20 +839,26 @@ namespace EscapeFromWork.LevelGen
             public bool Main;
         }
 
+        /// <summary>折点节点的方边长（m）：两段折线在这里并成一个 5×5 的节点，保证连通、无破面。</summary>
+        public const float MainNodeSize = 5f;
+
         /// <summary>
-        /// cal4：区内走廊只做"一组同向平行支廊 + 一条主廊"。
-        /// 支廊沿短轴铺、沿长轴按 spacing 排，宽 2.7m（ZoneSub）；主廊宽 4.8m（ZoneMain、Main=true）、贯穿全区。
-        /// 主廊方向优先取"最长边界锚边的内法向"，这样两端一定顶在边界走廊上（用户第 3 条：端头要正好停在区域边界）；
-        /// 没有锚边（区域完全不邻边界走廊）时才退回 bbox 长轴。
-        /// 带数按"走廊面积占区域面积 12–18%"自适应：超 20% 减一条、低于 10% 加一条；每次先在副本上试排，挑占比最接近目标的一版再提交。
+        /// cal6：主街改成**折线**（2–3 段，折点带 5×5m 节点，段间夹角 12°–35°），
+        /// 平行支廊改成"主街切出来的子块各自铺"——每个子块用自己的最长边方向、间距 20–26m，
+        /// 不再全区统一网格、也不再有一套垂直带贯穿全区。
+        /// 主街首末段各沿自身方向外伸 6m 穿过区域边界，保证真正接到边界走廊/过渡带上；
+        /// 每一段（以及每个节点、每条支廊）都单独裁到"剩余凸块"，所以走廊片天然互不重叠。
         /// </summary>
         static List<Vector2[]> AddCorridorNet(FloorPlan plan, Frame frame, List<Vector2[]> pieces,
-            List<Vector2[]> boundaries, List<AnchorEdge> anchors, float spacing, float subWidth, float mainWidth,
+            List<Vector2[]> boundaries, List<AnchorEdge> anchors, System.Random rng, float spacing, float subWidth, float mainWidth,
             ref float covered, ref int corridors, ref int zoneCorridors,
-            out int mainBands, out int subBands)
+            out int mainBands, out int subBands, out int mainSegments, out float mainLongestShare, out float mainBendDeg)
         {
             mainBands = 0;
             subBands = 0;
+            mainSegments = 0;
+            mainLongestShare = 0f;
+            mainBendDeg = 0f;
             if (pieces == null || pieces.Count == 0) return pieces;
             RectF bounds = UnionBounds(pieces);
             if (bounds.W < 1e-3f || bounds.H < 1e-3f) return pieces;
@@ -774,147 +867,325 @@ namespace EscapeFromWork.LevelGen
             for (int i = 0; i < pieces.Count; i++) area += PolyGeom.Area(pieces[i]);
             if (area < 1f) return pieces;
 
-            // 候选主廊方向：锚边内法向（保证贴到边界走廊）与 bbox 长轴（区内最长）。
-            // 两条都试，按"占比 + 可住面积 + 是否接上边界走廊"打分，避免宽扁区被一条横向短廊切废。
-            bool anchored = anchors != null && anchors.Count > 0;
-            Vector2 anchorMid = Vector2.zero;
-            if (anchored) anchorMid = (anchors[0].A + anchors[0].B) * 0.5f;
-            bool alongX = bounds.W < bounds.H;
-            Vector2 bboxDir = alongX ? Vector2.up : Vector2.right;
+            // 主轴 = 局部 bbox 长轴（frame 已按 Zone.Yaw 对齐，所以它就是区域主轴）。
+            Vector2 axisDir = bounds.W >= bounds.H ? Vector2.right : Vector2.up;
+            Vector2 axisPerp = new Vector2(-axisDir.y, axisDir.x);
+            float axisLen = Mathf.Max(bounds.W, bounds.H);
+            float crossSpan = Mathf.Min(bounds.W, bounds.H);
+            Vector2 center = bounds.Center;
 
-            List<Vector2> candDirs = new List<Vector2>(3);
-            List<float> candStarts = new List<float>(3);
-            List<float> candCross = new List<float>(3);
-            if (anchored)
+            // cal6：小区域（<2600㎡）里 4.8m 主街会把整区切碎成斜条，宽度收到 3.6m（仍在 ZoneMain 帧口径 ±1.5 内）。
+            float mainW = mainWidth;
+            float nodeSize = area < 2600f ? 4f : MainNodeSize * 1.4f;
+            List<CorridorCarve> carves = new List<CorridorCarve>();
+            float carvedArea = 0f;
+            List<Vector2[]> work = pieces;
+
+            // ---- 1. 主街：2 或 3 段折线，折点在区内偏中心、横向偏移 15–25% 区宽 ----
+            // 折点横移量由"目标转角"反算：单段偏移 o 与半轴长 h 满足 转角 = 2·atan(o/h)，
+            // 所以先取 12°–34° 的目标角，再夹到"15–25% 区宽"范围内（薄区里夹角会略小，测试按实测值断言）。
+            float halfSpan = axisLen * 0.5f;
+            float offsetCap = Mathf.Min(Mathf.Max(crossSpan * 0.42f, halfSpan * 0.12f), halfSpan * 0.55f);
+            if (offsetCap < 2.5f) offsetCap = 2.5f;
+            int segCount = area < 2600f ? 2 : 2 + rng.Next(2);
+            List<Vector2> pts = BuildMainPath(center, axisDir, axisPerp, axisLen, halfSpan, offsetCap, rng, segCount);
+
+            // 首末段各外伸 6m（这段在区域外，被裁剪吃掉），保证折线真的顶到区域边界上。
+            Vector2 firstDir = (pts[1] - pts[0]).sqrMagnitude > 1e-8f ? (pts[1] - pts[0]).normalized : axisDir;
+            pts[0] -= firstDir * 6f;
+            int lastIdx = pts.Count - 1;
+            Vector2 endDir = (pts[lastIdx] - pts[lastIdx - 1]).sqrMagnitude > 1e-8f
+                ? (pts[lastIdx] - pts[lastIdx - 1]).normalized
+                : axisDir;
+            pts[lastIdx] += endDir * 6f;
+
+            // 几何指标：段长扣掉外伸的 6m；转折角取相邻段夹角的最大值。
+            float longestSeg = 0f;
+            for (int i = 0; i + 1 < pts.Count; i++)
             {
-                Vector2 inward = anchors[0].Inward.sqrMagnitude > 1e-6f ? anchors[0].Inward.normalized : bboxDir;
-                candDirs.Add(inward);
-                candStarts.Add(0f);      // 0 = 从锚边向里退 2.5m
-                candCross.Add(0f);       // 0 = 用投影中点
+                float len = Vector2.Distance(pts[i], pts[i + 1]);
+                if (i == 0) len -= 6f;
+                if (i + 2 == pts.Count) len -= 6f;
+                len = Mathf.Max(1f, len);
+                if (len > longestSeg) longestSeg = len;
             }
-            candDirs.Add(bboxDir);
-            candStarts.Add(-1f);         // -1 = 两端各多 4m
-            candCross.Add(0f);
-            if (anchored)
+            for (int i = 1; i + 1 < pts.Count; i++)
             {
-                Vector2 perpB = new Vector2(-bboxDir.y, bboxDir.x);
-                candDirs.Add(bboxDir);
-                candStarts.Add(-1f);
-                candCross.Add(Vector2.Dot(anchorMid, perpB));   // 沿长轴、但横坐标过锚边中点
+                Vector2 d0 = (pts[i] - pts[i - 1]).normalized;
+                Vector2 d1 = (pts[i + 1] - pts[i]).normalized;
+                float bend = Mathf.Acos(Mathf.Clamp(Vector2.Dot(d0, d1), -1f, 1f)) * Mathf.Rad2Deg;
+                if (bend > mainBendDeg) mainBendDeg = bend;
+            }
+            mainLongestShare = axisLen > 1e-3f ? longestSeg / axisLen : 0f;
+            mainSegments = pts.Count - 1;
+
+            for (int i = 0; i + 1 < pts.Count; i++)
+            {
+                Vector2 a = pts[i];
+                Vector2 b = pts[i + 1];
+                Vector2 dir = b - a;
+                float len = dir.magnitude;
+                if (len < 1e-3f) continue;
+                dir /= len;
+                Vector2 node = (a + b) * 0.5f;
+                work = CarveShapeTo(carves, work,
+                    EnsureCcw(PolyGeom.OrientedRectPoly(node, dir, len, mainW)),
+                    dir, mainW, CorridorRole.ZoneMain, true, ref carvedArea);
             }
 
-            List<CorridorCarve> bestCarves = null;
-            List<Vector2[]> bestPieces = pieces;
-            float bestScore = float.MaxValue;
-            int bestCount = 0;
-
-            for (int ci = 0; ci < candDirs.Count; ci++)
+            // 折点节点：沿两段夹角的角平分线放一个 5×5m 的方节点，补上折角处的缺口，
+            // 保证两段主街是"边对边相接"而不是只有角点相碰（4c 开门要靠这条边）。
+            for (int i = 1; i + 1 < pts.Count; i++)
             {
-                Vector2 mainDir = candDirs[ci].sqrMagnitude > 1e-6f ? candDirs[ci].normalized : bboxDir;
-                Vector2 subDir = new Vector2(-mainDir.y, mainDir.x);
+                Vector2 d0 = (pts[i] - pts[i - 1]).sqrMagnitude > 1e-8f ? (pts[i] - pts[i - 1]).normalized : axisDir;
+                Vector2 d1 = (pts[i + 1] - pts[i]).sqrMagnitude > 1e-8f ? (pts[i + 1] - pts[i]).normalized : axisDir;
+                Vector2 bis = d0 + d1;
+                bis = bis.sqrMagnitude > 1e-6f ? bis.normalized : axisDir;
+                work = CarveShapeTo(carves, work,
+                    EnsureCcw(PolyGeom.OrientedRectPoly(pts[i], bis, nodeSize, nodeSize)),
+                    bis, mainW, CorridorRole.ZoneMain, true, ref carvedArea);
+            }
 
-                float minAlong, maxAlong, minCross, maxCross;
-                ProjectRange(pieces, mainDir, out minAlong, out maxAlong);
-                ProjectRange(pieces, subDir, out minCross, out maxCross);
-                float depth = Mathf.Max(1f, maxAlong - minAlong);
-                float crossSpan = Mathf.Max(1f, maxCross - minCross);
-                float crossCenter = (minCross + maxCross) * 0.5f;
-                if (Mathf.Abs(candCross[ci]) > 1e-4f) crossCenter = candCross[ci];
+            int mainPieces = 0;
+            for (int i = 0; i < carves.Count; i++) if (carves[i].Main) mainPieces++;
+            mainBands = mainPieces > 0 ? 1 : 0;
+            if (mainPieces == 0)
+            {
+                // 极端情况（区域被斜切得几乎没有主街空间）：退回一条过中心的轴向主廊，保证分级永远成立。
+                Vector2 fbDir = axisDir;
+                float aMin, aMax;
+                ProjectRange(pieces, fbDir, out aMin, out aMax);
+                Vector2 fbCenter = fbDir * ((aMin + aMax) * 0.5f) + axisPerp * Vector2.Dot(center, axisPerp);
+                work = CarveShapeTo(carves, work,
+                    EnsureCcw(PolyGeom.OrientedRectPoly(fbCenter, fbDir, (aMax - aMin) + 8f, mainW)),
+                    fbDir, mainW, CorridorRole.ZoneMain, true, ref carvedArea);
+                mainBands = HasMain(carves) ? 1 : 0;
+            }
 
-                float mainLength = depth + 8f;
-                float mainStart = candStarts[ci] < 0f
-                    ? minAlong - 4f
-                    : Mathf.Min(minAlong, Vector2.Dot(anchorMid, mainDir)) - 2.5f;
-                Vector2 mainCenter = mainDir * (mainStart + mainLength * 0.5f) + subDir * crossCenter;
-
-                float bandSpan = depth;
-                float bandLength = crossSpan + 2f;
-                float spanCenter = (minAlong + maxAlong) * 0.5f;
-
-                // cal4：spacing=0 的语法（span/hall）默认不出支廊，但那样临街率一定不达标，
-                // 所以退化成"按面积选 2 条"起步，同样只有一套平行方向。
-                int planned = spacing > 0.01f ? Mathf.Max(1, Mathf.FloorToInt(bandSpan / spacing)) : 2;
-
-                for (int variant = -3; variant <= 4; variant++)
+            // ---- 2. 支廊：主街切出来的子块各用自己的最长边方向铺带，间距 20–26m ----
+            float bandSpacing = Mathf.Clamp(spacing > 0.01f ? spacing : 22f, 20f, 26f);
+            float budget = area * CorridorShareMax * 0.95f;
+            List<Vector2[]> blocks = new List<Vector2[]>(work);
+            blocks.Sort((p, q) => PolyGeom.Area(q).CompareTo(PolyGeom.Area(p)));
+            int bandCount = 0;
+            for (int bi = 0; bi < blocks.Count; bi++)
+            {
+                Vector2[] block = blocks[bi];
+                if (block == null || block.Length < 3) continue;
+                if (PolyGeom.Area(block) < 60f) continue;
+                PolyGeom.OrientedRect fit = PolyGeom.FitOrientedRect(block);
+                Vector2 bdir = fit.Dir.sqrMagnitude > 1e-6f ? fit.Dir.normalized : axisDir;
+                // cal6：每个子块的带方向在自身最长边基础上再偏 -6°..+6°（确定性随机），
+                // 这样不同子块产出的房间朝向会分成几簇，不会整层都跟区主轴平行。
+                float jitterDeg = (float)(rng.NextDouble() * 12.0 - 6.0);
+                float jitterRad = jitterDeg * Mathf.Deg2Rad;
+                float jc = Mathf.Cos(jitterRad), js = Mathf.Sin(jitterRad);
+                bdir = new Vector2(bdir.x * jc - bdir.y * js, bdir.x * js + bdir.y * jc).normalized;
+                Vector2 bperp = new Vector2(-bdir.y, bdir.x);
+                float along = Mathf.Max(fit.Length, fit.Width);
+                float cross = Mathf.Min(fit.Length, fit.Width);
+                // cal6：间距固定 20–26m（每子块自己的局部轴），子块太窄就不铺带。
+                int k = Mathf.FloorToInt(cross / bandSpacing);
+                // 内部子块（四周全是别的地块、没有任何一条走廊贴边）至少给一条带，
+                // 否则它的房间全都开不了门，只能整片降级成服务间。
+                if (k < 1 && cross >= 14f && !TouchesCorridor(block, carves)) k = 1;
+                if (k < 1) continue;
+                for (int j = 0; j < k; j++)
                 {
-                    int count = planned + variant;
-                    if (count < 0) count = 0;
+                    if (carvedArea + subWidth * (along + 2f) > budget) break;
+                    // cal6：相邻两条带再各偏 ±7°（一正一负），同区里就会出现两个朝向不同的房间簇，
+                    // 平面读起来不再是"一张网格纸"。
+                    float bandJitter = (j % 2 == 0 ? 1f : -1f) * 7f * Mathf.Deg2Rad;
+                    float bc = Mathf.Cos(bandJitter), bs = Mathf.Sin(bandJitter);
+                    Vector2 bdirJ = new Vector2(bdir.x * bc - bdir.y * bs, bdir.x * bs + bdir.y * bc).normalized;
+                    Vector2 bperpJ = new Vector2(-bdirJ.y, bdirJ.x);
+                    Vector2 c = fit.Center + bperpJ * ((j + 0.5f) * bandSpacing - cross * 0.5f);
+                    work = CarveShapeTo(carves, work,
+                        EnsureCcw(PolyGeom.OrientedRectPoly(c, bdirJ, along + 2f, subWidth)),
+                        bdirJ, subWidth, CorridorRole.ZoneSub, false, ref carvedArea);
+                    bandCount++;
+                }
+            }
+            // cal6：还有"离任何走廊都很远"的子块时，补一条穿心的带——否则它内部的房间四面不临街，
+            // 只能成片降级成 Riser（紫色补丁）。预算仍按 20% 走廊占比封顶。
+            for (int bi = 0; bi < blocks.Count; bi++)
+            {
+                Vector2[] block = blocks[bi];
+                if (block == null || block.Length < 3) continue;
+                if (PolyGeom.Area(block) < 120f) continue;
+                if (FarFromCorridors(block, carves) <= bandSpacing * 1.0f) continue;
+                PolyGeom.OrientedRect fit = PolyGeom.FitOrientedRect(block);
+                Vector2 bdir = fit.Dir.sqrMagnitude > 1e-6f ? fit.Dir.normalized : axisDir;
+                Vector2 bdir2 = new Vector2(-bdir.y, bdir.x);
+                float along = Mathf.Max(fit.Length, fit.Width);
+                float cross = Mathf.Min(fit.Length, fit.Width);
+                int j = Mathf.Max(0, Mathf.FloorToInt(cross / bandSpacing) / 2);
+                if (cross > bandSpacing * 2f) j = 1;
+                Vector2 c = fit.Center + bdir2 * ((j + 0.5f) * bandSpacing - cross * 0.5f);
+                if (carvedArea + subWidth * (along + 2f) > budget) continue;
+                work = CarveShapeTo(carves, work,
+                    EnsureCcw(PolyGeom.OrientedRectPoly(c, bdir, along + 2f, subWidth)),
+                    bdir, subWidth, CorridorRole.ZoneSub, false, ref carvedArea);
+                bandCount++;
+            }
 
-                    List<CorridorCarve> carves = new List<CorridorCarve>();
-                    float carvedArea = 0f;
-                    List<Vector2[]> work = CarveBandTo(carves, pieces, mainDir, mainCenter, mainLength,
-                        mainWidth, CorridorRole.ZoneMain, true, ref carvedArea);
-                    if (count > 0)
-                    {
-                        float step = bandSpan / count;
-                        for (int k = 0; k < count; k++)
-                        {
-                            float along = spanCenter - bandSpan * 0.5f + (k + 0.5f) * step;
-                            Vector2 center = mainDir * along + subDir * crossCenter;
-                            work = CarveBandTo(carves, work, subDir, center, bandLength, subWidth,
-                                CorridorRole.ZoneSub, false, ref carvedArea);
-                        }
-                    }
-
-                    float share = carvedArea / area;
-                    float score = Mathf.Abs(share - CorridorShareTarget);
-                    if (share > CorridorShareMax) score += (share - CorridorShareMax) * 8f;
-                    if (share < CorridorShareMin) score += CorridorShareMin - share;
-                    // cal4：走廊把剩余地切成 <8m 的窄条时，房间只能降级成服务间，所以按"可住面积"重罚。
-                    score += (1f - UsableShare(work)) * 1.5f;
-                    // cal5：不临街的凸块最后只能出 Riser（紫色补丁），所以再按"临街凸块面积占比"罚一次。
-                    score += (1f - ServedShare(work, carves)) * 2f;
-                    // 至少一片要贴在边界走廊上，否则临街/4c 开门都接不上。
-                    int attached = AttachedCount(carves, boundaries);
-                    score += attached > 0 ? -0.04f * Mathf.Min(attached, 5) : 0.5f;
-                    if (bestCarves == null || score < bestScore)
-                    {
-                        bestScore = score;
-                        bestCarves = carves;
-                        bestPieces = work;
-                        bestCount = count;
-                    }
+            // cal6：走廊占比低于下限（lead 口径 <10% 加一条带）时，在还有余量的最大子块里补一条。
+            if (carvedArea < CorridorShareMin * Mathf.Max(1f, area))
+            {
+                for (int bi = 0; bi < blocks.Count; bi++)
+                {
+                    Vector2[] block = blocks[bi];
+                    if (block == null || block.Length < 3) continue;
+                    if (PolyGeom.Area(block) < 60f) continue;
+                    PolyGeom.OrientedRect fit = PolyGeom.FitOrientedRect(block);
+                    Vector2 bdir = fit.Dir.sqrMagnitude > 1e-6f ? fit.Dir.normalized : axisDir;
+                    Vector2 bperp = new Vector2(-bdir.y, bdir.x);
+                    float along = Mathf.Max(fit.Length, fit.Width);
+                    if (carvedArea + subWidth * (along + 2f) > budget) continue;
+                    work = CarveShapeTo(carves, work,
+                        EnsureCcw(PolyGeom.OrientedRectPoly(fit.Center, bdir, along + 2f, subWidth)),
+                        bdir, subWidth, CorridorRole.ZoneSub, false, ref carvedArea);
+                    bandCount++;
+                    if (carvedArea >= CorridorShareMin * Mathf.Max(1f, area)) break;
                 }
             }
 
-            if (bestCarves == null) return pieces;
-
-            // cal4：每区必须有一条主廊。若打分挑出来的方案里主廊被凸块斜切光了，退回"沿 bbox 长轴、
-            // 过区域中心"的主廊方案（只要它能切出至少一片），保证 Level 分级永远成立。
-            if (!HasMain(bestCarves))
+            // cal6：还有"一块走廊都不贴"的大子块时，从块心往最近的走廊片开一条 2.7m 的支廊，
+            // 否则这块地长出来的房间全都四面被夹、只能整片降级成 Riser。
+            // 小区域不放支廊：那点走廊预算要留给主街，否则走廊占比会顶破 20%。
+            if (area >= 2600f)
             {
-                bool longIsX = bounds.W >= bounds.H;
-                Vector2 fallbackDir = longIsX ? Vector2.right : Vector2.up;
-                Vector2 fallbackPerp = new Vector2(-fallbackDir.y, fallbackDir.x);
-                float aMin, aMax, cMin, cMax;
-                ProjectRange(pieces, fallbackDir, out aMin, out aMax);
-                ProjectRange(pieces, fallbackPerp, out cMin, out cMax);
-                float len = (aMax - aMin) + 8f;
-                float mid = (cMin + cMax) * 0.5f;
-                Vector2 fc = fallbackDir * ((aMin + aMax) * 0.5f) + fallbackPerp * mid;
-                List<CorridorCarve> fallback = new List<CorridorCarve>();
-                float fa = 0f;
-                List<Vector2[]> fwork = CarveBandTo(fallback, pieces, fallbackDir, fc, len, mainWidth,
-                    CorridorRole.ZoneMain, true, ref fa);
-                if (HasMain(fallback))
+                for (int bi = 0; bi < blocks.Count; bi++)
                 {
-                    bestCarves = fallback;
-                    bestPieces = fwork;
-                    bestCount = 0;
+                    Vector2[] block = blocks[bi];
+                    if (block == null || block.Length < 3) continue;
+                    if (PolyGeom.Area(block) < 200f) continue;
+                    if (TouchesCorridor(block, carves)) continue;
+                Vector2 from = PolyGeom.Centroid(block);
+                Vector2 to = from;
+                float bestDist = float.MaxValue;
+                for (int c = 0; c < carves.Count; c++)
+                {
+                    Vector2[] outline = carves[c].Outline;
+                    for (int v = 0; v < outline.Length; v++)
+                    {
+                        float d = (outline[v] - from).sqrMagnitude;
+                        if (d < bestDist) { bestDist = d; to = outline[v]; }
+                    }
+                }
+                if (bestDist > 1e8f) continue;
+                Vector2 dir = to - from;
+                float len = dir.magnitude;
+                if (len < 1f) continue;
+                dir /= len;
+                if (carvedArea + subWidth * (len + 3f) > budget) continue;
+                work = CarveShapeTo(carves, work,
+                    EnsureCcw(PolyGeom.OrientedRectPoly(from + dir * (len * 0.5f + 1.5f), dir, len + 3f, subWidth)),
+                    dir, subWidth, CorridorRole.ZoneSub, false, ref carvedArea);
+                    bandCount++;
                 }
             }
 
-            mainBands = 1;
-            subBands = bestCount;
-            for (int i = 0; i < bestCarves.Count; i++)
+            subBands = bandCount;
+
+            for (int i = 0; i < carves.Count; i++)
             {
-                CorridorCarve c = bestCarves[i];
+                CorridorCarve c = carves[i];
                 AddCorridor(plan, TransformPoly(c.Outline, frame, false), frame.DirToWorld(c.Dir), c.Role, c.Main);
                 covered += PolyGeom.Area(c.Outline);
                 corridors++;
                 zoneCorridors++;
             }
-            return bestPieces;
+            return work;
+        }
+
+        /// <summary>子块顶点到最近走廊片的最大距离：判断这块地是否"离走廊太远"（内部房会全都不临街）。</summary>
+        static float FarFromCorridors(Vector2[] block, List<CorridorCarve> carves)
+        {
+            if (carves == null || carves.Count == 0) return float.MaxValue;
+            float worst = 0f;
+            for (int v = 0; v < block.Length; v++)
+            {
+                float best = float.MaxValue;
+                for (int c = 0; c < carves.Count; c++)
+                {
+                    Vector2[] outline = carves[c].Outline;
+                    if (outline == null || outline.Length < 3) continue;
+                    float d = PolyGeom.DistanceToEdge(outline, block[v]);
+                    if (d < best) best = d;
+                }
+                if (best > worst) worst = best;
+            }
+            return worst;
+        }
+
+        /// <summary>
+        /// cal6：生成主街折线（局部系，含首末各 6m 外伸）。2 段时转角 = 2·atan(o/h)；
+        /// 3 段时按"相邻折点之间的水平跨度"反算两个折点的横移量，再实测转角，
+        /// 越界（<12° 或 >35°）就退回 2 段，保证"至少一处 12°–35° 的转折"这条硬指标。
+        /// </summary>
+        static List<Vector2> BuildMainPath(Vector2 center, Vector2 axisDir, Vector2 axisPerp, float axisLen,
+            float halfSpan, float offsetCap, System.Random rng, int segCount)
+        {
+            if (segCount >= 3)
+            {
+                List<Vector2> three = MakePathPoints(center, axisDir, axisPerp, axisLen, halfSpan, offsetCap, rng, 3);
+                float bend = MaxBendDeg(three);
+                if (bend >= 12f - 0.5f && bend <= 35f + 0.5f) return three;
+            }
+            return MakePathPoints(center, axisDir, axisPerp, axisLen, halfSpan, offsetCap, rng, 2);
+        }
+
+        static List<Vector2> MakePathPoints(Vector2 center, Vector2 axisDir, Vector2 axisPerp, float axisLen,
+            float halfSpan, float offsetCap, System.Random rng, int n)
+        {
+            float bend1 = 12f + 22f * (float)rng.NextDouble();
+            float bend2 = 12f + 22f * (float)rng.NextDouble();
+            List<Vector2> pts = new List<Vector2>(4);
+            if (n <= 2)
+            {
+                float offset1 = Mathf.Clamp(halfSpan * Mathf.Tan(bend1 * 0.5f * Mathf.Deg2Rad), 2.5f, offsetCap);
+                if (rng.Next(2) == 0) offset1 = -offset1;
+                pts.Add(center - axisDir * halfSpan);
+                pts.Add(center + axisPerp * offset1);
+                pts.Add(center + axisDir * halfSpan);
+            }
+            else
+            {
+                float third = axisLen / 3f;
+                float run = Mathf.Max(1f, third);
+                float offset1 = Mathf.Clamp(run * Mathf.Tan(bend1 * 0.5f * Mathf.Deg2Rad), 2.5f, offsetCap);
+                float offset2 = offset1 + run * Mathf.Tan(bend2 * 0.5f * Mathf.Deg2Rad);
+                offset2 = Mathf.Clamp(offset2, -offsetCap, offsetCap);
+                if (rng.Next(2) == 0) offset1 = -offset1;
+                if (rng.Next(2) == 0) offset2 = -offset2;
+                pts.Add(center - axisDir * halfSpan);
+                pts.Add(center - axisDir * (halfSpan - third) + axisPerp * offset1);
+                pts.Add(center + axisDir * (halfSpan - third) + axisPerp * offset2);
+                pts.Add(center + axisDir * halfSpan);
+            }
+            // 首末段各外伸 6m（落在区域外，被裁剪吃掉），保证折线真的顶到区域边界上。
+            Vector2 firstDir = (pts[1] - pts[0]).sqrMagnitude > 1e-8f ? (pts[1] - pts[0]).normalized : axisDir;
+            pts[0] -= firstDir * 6f;
+            int last = pts.Count - 1;
+            Vector2 endDir = (pts[last] - pts[last - 1]).sqrMagnitude > 1e-8f
+                ? (pts[last] - pts[last - 1]).normalized
+                : axisDir;
+            pts[last] += endDir * 6f;
+            return pts;
+        }
+
+        static float MaxBendDeg(List<Vector2> pts)
+        {
+            float best = 0f;
+            for (int i = 1; i + 1 < pts.Count; i++)
+            {
+                Vector2 d0 = (pts[i] - pts[i - 1]).normalized;
+                Vector2 d1 = (pts[i + 1] - pts[i]).normalized;
+                float bend = Mathf.Acos(Mathf.Clamp(Vector2.Dot(d0, d1), -1f, 1f)) * Mathf.Rad2Deg;
+                if (bend > best) best = bend;
+            }
+            return best;
         }
 
         /// <summary>所有凸块顶点在 dir 上的投影区间（局部系），用于算带长与带排布范围。</summary>
@@ -938,6 +1209,18 @@ namespace EscapeFromWork.LevelGen
                 min = 0f;
                 max = 0f;
             }
+        }
+
+        /// <summary>局部系：这块地是否已经贴着某条走廊片（贴着就有临街面，不用再加带）。</summary>
+        static bool TouchesCorridor(Vector2[] block, List<CorridorCarve> carves)
+        {
+            for (int i = 0; i < carves.Count; i++)
+            {
+                Vector2[] outline = carves[i].Outline;
+                if (outline == null || outline.Length < 3) continue;
+                if (PolyGeom.FindSharedEdge(block, outline, 0.05f, 1f).HasValue) return true;
+            }
+            return false;
         }
 
         /// <summary>剩余凸块里"短边够做房间（≥7.2m）"的面积占全区的比例，用来惩罚把地切成窄条的走廊方案。</summary>
@@ -1060,6 +1343,51 @@ namespace EscapeFromWork.LevelGen
                     if (PolyGeom.Area(piece) < MinLeafArea) continue;
                     piece = EnsureCcw(piece);
                     // SplitByLine 出来的片本来都凸；这里仍按规格兜一层，非凸就拆成凸片。
+                    if (IsConvexCcw(piece)) next.Add(piece);
+                    else next.AddRange(PolyGeom.ConvexDecompose(piece));
+                }
+            }
+            return carved ? next : pieces;
+        }
+
+        /// <summary>
+        /// cal6：把任意凸形（带、折线段、节点方块）裁到区域剩余凸块上，收下走廊片，并从凸块里扣掉它。
+        /// 每次只裁当前剩余凸块，所以走廊片之间天然不重叠。
+        /// </summary>
+        static List<Vector2[]> CarveShapeTo(List<CorridorCarve> carves, List<Vector2[]> pieces, Vector2[] shape,
+            Vector2 dir, float nominalWidth, CorridorRole role, bool main, ref float carvedArea)
+        {
+            if (pieces == null || pieces.Count == 0) return pieces;
+            if (shape == null || shape.Length < 3) return pieces;
+
+            List<Vector2[]> next = new List<Vector2[]>(pieces.Count + 2);
+            bool carved = false;
+
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                Vector2[] frag = PolyGeom.ClipConvex(pieces[i], shape);
+                if (!IsCorridorPiece(frag, dir, nominalWidth))
+                {
+                    next.Add(pieces[i]);
+                    continue;
+                }
+
+                CorridorCarve c;
+                c.Outline = frag;
+                c.Dir = dir;
+                c.Role = role;
+                c.Main = main;
+                carves.Add(c);
+                carvedArea += PolyGeom.Area(frag);
+                carved = true;
+
+                List<Vector2[]> rest = SubtractPoly(pieces[i], shape);
+                for (int r = 0; r < rest.Count; r++)
+                {
+                    Vector2[] piece = rest[r];
+                    if (piece == null || piece.Length < 3) continue;
+                    if (PolyGeom.Area(piece) < MinLeafArea) continue;
+                    piece = EnsureCcw(piece);
                     if (IsConvexCcw(piece)) next.Add(piece);
                     else next.AddRange(PolyGeom.ConvexDecompose(piece));
                 }
@@ -1563,7 +1891,7 @@ namespace EscapeFromWork.LevelGen
                     if (HasFrontage(plan.Rooms[i].Outline, lines)) continue;
                     int best = -1;
                     Vector2[] merged = null;
-                    float bestLen = 0f;
+                    float bestScore = 0f;
                     for (int j = roomsStart; j < plan.Rooms.Count; j++)
                     {
                         if (i == j) continue;
@@ -1572,13 +1900,14 @@ namespace EscapeFromWork.LevelGen
                         PolyGeom.SharedEdge? se = PolyGeom.FindSharedEdge(plan.Rooms[i].Outline,
                             plan.Rooms[j].Outline, FrontageTol, FrontageMin);
                         if (!se.HasValue) continue;
-                        if (!HasFrontage(plan.Rooms[j].Outline, lines)) continue;
-                        if (se.Value.Length <= bestLen) continue;
+                        // 临街的邻房优先（并完这间就有门可开），其次看共边长。
+                        float score = se.Value.Length + (HasFrontage(plan.Rooms[j].Outline, lines) ? 100f : 0f);
+                        if (score <= bestScore) continue;
                         Vector2[] m = TryMergeConvex(plan.Rooms[i].Outline, plan.Rooms[j].Outline, se.Value.Length);
                         if (m == null) continue;
                         if (PolyGeom.Area(m) > GrandRoomMax * 2f) continue;
                         if (!RoomShapeOk(m)) continue;
-                        bestLen = se.Value.Length;
+                        bestScore = score;
                         best = j;
                         merged = m;
                     }
@@ -1591,6 +1920,61 @@ namespace EscapeFromWork.LevelGen
                     plan.Rooms.RemoveAt(best);
                     mergedCount++;
                     changed = true;
+                    break;
+                }
+            }
+
+            // 小设备井并进邻房：cal6 的折线主街会切出一些 20–60㎡ 的斜条，直接留成 Riser
+            // 会让紫色块面积超标；只要并完还是凸的、放进 [56, 400] 的形状区间，就并进邻房。
+            bool absorbed = true;
+            int absorbGuard = plan.Rooms.Count - roomsStart + 8;
+            while (absorbed && absorbGuard-- > 0)
+            {
+                absorbed = false;
+                for (int i = roomsStart; i < plan.Rooms.Count; i++)
+                {
+                    if (plan.Rooms[i].Type != RoomType.Riser) continue;
+                    float small = PolyGeom.Area(plan.Rooms[i].Outline);
+                    if (small > 220f) continue;
+                    int best = -1;
+                    Vector2[] merged = null;
+                    float bestLen = 0f;
+                    for (int j = roomsStart; j < plan.Rooms.Count; j++)
+                    {
+                        if (i == j) continue;
+                        // cal6：Riser 也允许并进 Storage（杂物间本来就不止一间，并完仍是可用面积，
+                        // 比留一块紫色补丁好），其余必须是普通办公房。
+                        if (plan.Rooms[j].Type != RoomType.Normal && plan.Rooms[j].Type != RoomType.Storage) continue;
+                        if (plan.Rooms[j].Type == RoomType.Normal && plan.Rooms[j].Facility != FacilityKind.Office) continue;
+                        PolyGeom.SharedEdge? se = PolyGeom.FindSharedEdge(plan.Rooms[i].Outline,
+                            plan.Rooms[j].Outline, FrontageTol, FrontageMin);
+                        if (!se.HasValue) continue;
+                        if (se.Value.Length <= bestLen) continue;
+                        Vector2[] m = TryMergeConvex(plan.Rooms[i].Outline, plan.Rooms[j].Outline, se.Value.Length);
+                        if (m == null) continue;
+                        float area = PolyGeom.Area(m);
+                        if (area > GrandRoomMax * 2f) continue;
+                        // 并进 Storage 时不卡办公房形状（杂物间本来就是畸形边角），但面积仍要保持在 150㎡ 以内；
+                        // 并进普通房则必须形状合格。
+                        if (plan.Rooms[j].Type == RoomType.Storage)
+                        {
+                            if (area > 150f) continue;
+                        }
+                        else if (!RoomShapeOk(m)) continue;
+                        bestLen = se.Value.Length;
+                        best = j;
+                        merged = m;
+                    }
+                    if (best < 0) continue;
+                    Room host = plan.Rooms[best];
+                    host.Outline = merged;
+                    host.Rect = PolyGeom.BoundsOf(merged);
+                    plan.Rooms[best] = host;
+                    plan.Rooms.RemoveAt(i);
+                    risers--;
+                    riserArea -= small;
+                    mergedCount++;
+                    absorbed = true;
                     break;
                 }
             }
@@ -1704,6 +2088,70 @@ namespace EscapeFromWork.LevelGen
             return absorbed;
         }
 
+        /// <summary>
+        /// cal6 兜底：Riser 面积超标时，把最大的几块并回相邻走廊片（凸包并得下、且走廊占比不破 20% 才并），
+        /// 返回被吸收掉的面积。走廊吸收后那一段会变宽，但仍是一条走廊、不产生重叠。
+        /// </summary>
+        static float AbsorbRisers(FloorPlan plan, int roomsStart, int corridorStart, int corridorEnd, float need,
+            float corridorAreaCap, ref int risers, ref int rooms)
+        {
+            float absorbed = 0f;
+            float corrArea = 0f;
+            for (int c = corridorStart; c < corridorEnd; c++)
+            {
+                Corridor cc = plan.Corridors[c];
+                if (cc.Outline != null && cc.Outline.Length >= 3) corrArea += PolyGeom.Area(cc.Outline);
+            }
+            int guard = 64;
+            while (absorbed < need && guard-- > 0)
+            {
+                int pick = -1;
+                float best = 0f;
+                for (int i = roomsStart; i < plan.Rooms.Count; i++)
+                {
+                    if (plan.Rooms[i].Type != RoomType.Riser) continue;
+                    float a = PolyGeom.Area(plan.Rooms[i].Outline);
+                    if (a <= best) continue;
+                    best = a;
+                    pick = i;
+                }
+                if (pick < 0) break;
+
+                Vector2[] riser = plan.Rooms[pick].Outline;
+                int bestCorridor = -1;
+                Vector2[] merged = null;
+                float mergedArea = 0f;
+                for (int c = corridorStart; c < corridorEnd; c++)
+                {
+                    Corridor cor = plan.Corridors[c];
+                    if (cor.Outline == null || cor.Outline.Length < 3) continue;
+                    PolyGeom.SharedEdge? se = PolyGeom.FindSharedEdge(riser, cor.Outline, FrontageTol, FrontageMin);
+                    if (!se.HasValue) continue;
+                    Vector2[] m = TryMergeConvex(cor.Outline, riser, se.Value.Length);
+                    if (m == null) continue;
+                    float mA = PolyGeom.Area(m);
+                    if (corrArea - PolyGeom.Area(cor.Outline) + mA > corridorAreaCap) continue;
+                    if (OverlapsOthers(plan, m, pick, c)) continue;
+                    bestCorridor = c;
+                    merged = m;
+                    mergedArea = mA;
+                    break;
+                }
+                if (bestCorridor < 0) break;
+
+                Corridor owner = plan.Corridors[bestCorridor];
+                corrArea += mergedArea - PolyGeom.Area(owner.Outline);
+                owner.Outline = merged;
+                owner.Rect = PolyGeom.BoundsOf(merged);
+                plan.Corridors[bestCorridor] = owner;
+                plan.Rooms.RemoveAt(pick);
+                rooms--;
+                risers--;
+                absorbed += best;
+            }
+            return absorbed;
+        }
+
         /// <summary>并出来的走廊凸包是否压到了别的房或别的走廊（避免制造重叠）。</summary>
         static bool OverlapsOthers(FloorPlan plan, Vector2[] candidate, int skipRoom, int skipCorridor)
         {
@@ -1782,11 +2230,14 @@ namespace EscapeFromWork.LevelGen
             float area = PolyGeom.Area(cell);
             if (area < MinLeafArea) return;
             Vector2 zoneDir = new Vector2(Mathf.Cos(zone.Yaw), Mathf.Sin(zone.Yaw));
+            Vector2[] worldCell = EnsureCcw(TransformPoly(cell, frame, false));
+            Vector2 worldDir = frame.DirToWorld(zoneDir);
 
-            // cal5：先切分再降级。形状能过就直接发房。
-            if (RoomShapeOk(cell))
+            // cal5：先切分再降级。形状能过就直接发房（cal6：局部系与世界系都要过，
+            // 因为两者的最小外接矩形在斜切边上会给出不同的长边）。
+            if (RoomShapeOk(cell) && RoomShapeOk(worldCell))
             {
-                AddRoom(plan, frame, cell, zoneDir, zoneIndex, FacilityKind.Office, RoomType.Normal, zone.Yaw);
+                AddRoomWorld(plan, worldCell, worldDir, zoneIndex, FacilityKind.Office, RoomType.Normal, zone.Yaw);
                 covered += area;
                 rooms++;
                 return;
@@ -1848,6 +2299,19 @@ namespace EscapeFromWork.LevelGen
         {
             if (localOutline == null || localOutline.Length < 3) return;
             Vector2[] world = EnsureCcw(TransformPoly(localOutline, frame, false));
+            AddRoomWorld(plan, world, frame.DirToWorld(localDir), zoneIndex, facility, type, zoneYaw);
+        }
+
+        /// <summary>
+        /// cal6：房间一律先把轮廓转到世界系再落库、并按世界系轮廓复核形状——局部系/世界系之间
+        /// FitOrientedRect 会因候选边集合的数值差异给出不同的最小外接矩形（实测长边能差 2m），
+        /// 所以"能不能发成普通房"必须在与测试/下游一致的坐标系里判定。
+        /// </summary>
+        static void AddRoomWorld(FloorPlan plan, Vector2[] worldOutline, Vector2 worldDir,
+            int zoneIndex, FacilityKind facility, RoomType type, float zoneYaw)
+        {
+            if (worldOutline == null || worldOutline.Length < 3) return;
+            Vector2[] world = EnsureCcw(worldOutline);
             if (world.Length < 3) return;
 
             Room room = new Room();
@@ -1856,7 +2320,7 @@ namespace EscapeFromWork.LevelGen
             room.ZoneIndex = zoneIndex;
             room.Type = type;
             room.Facility = facility;
-            room.Yaw = YawFor(world, frame.DirToWorld(localDir), zoneYaw);
+            room.Yaw = YawFor(world, worldDir, zoneYaw);
             room.HasDoor = false;
             room.CorridorIndex = -1;
             room.DoorToCorridor = false;
@@ -1864,6 +2328,7 @@ namespace EscapeFromWork.LevelGen
             room.Cuts = null;
             plan.Rooms.Add(room);
         }
+
 
         static float YawFor(Vector2[] worldOutline, Vector2 worldDir, float zoneYaw)
         {

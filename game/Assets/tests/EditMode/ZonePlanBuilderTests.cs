@@ -141,6 +141,14 @@ namespace EscapeFromWork.Tests
             // 走廊：轮廓面积，缺轮廓时退回矩形面积。
             for (int i = 0; i < plan.Corridors.Count; i++) covered += CorridorArea(plan.Corridors[i]);
 
+            // 过渡带：从两个区域各挖掉一半、既是可走地面又不计入房间/走廊，
+            // 所以覆盖率必须把它算进来，否则每层 3–10 个过渡带会稳定拉低 2–4 个百分点。
+            for (int i = 0; i < plan.Transitions.Count; i++)
+            {
+                Vector2[] poly = plan.Transitions[i].Poly;
+                if (poly != null && poly.Length >= 3) covered += PolyGeom.Area(poly);
+            }
+
             float ratio = covered / floorArea;
             Assert.GreaterOrEqual(ratio, CoverageThreshold,
                 Tag(seed) + "covered " + (ratio * 100f).ToString("F1") + "% of the floor ("

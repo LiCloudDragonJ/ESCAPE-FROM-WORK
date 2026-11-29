@@ -125,6 +125,20 @@ namespace EscapeFromWork.Tests
                 totalZoneCorridors += corridorPieces;
                 totalMains += mainPieces;
 
+                int parRooms = 0;
+                int parNear = 0;
+                Vector2 parallelAxis = ZoneAxis(zone);
+                for (int ri = 0; ri < plan.Rooms.Count; ri++)
+                {
+                    Room pr = plan.Rooms[ri];
+                    if (pr.ZoneIndex != s.ZoneIndex || pr.Type != RoomType.Normal || pr.Facility != FacilityKind.Office) continue;
+                    if (pr.Outline == null || pr.Outline.Length < 3) continue;
+                    PolyGeom.OrientedRect pf = PolyGeom.FitOrientedRect(pr.Outline);
+                    Vector2 pdir = pf.Length >= pf.Width ? pf.Dir : new Vector2(-pf.Dir.y, pf.Dir.x);
+                    parRooms++;
+                    if (LineAngleDeg(pdir, parallelAxis) < 5f) parNear++;
+                }
+
                 Debug.Log("[ZFCAL3] seed=" + seed + " zone=" + s.ZoneIndex + " gram=" + zone.Grammar
                     + " area=" + s.PieceArea.ToString("F1")
                     + " rooms=" + s.Rooms + " normal=" + NormalRoomsOf(plan, s.ZoneIndex)
@@ -133,9 +147,12 @@ namespace EscapeFromWork.Tests
                     + " bandPieces=" + s.CorridorsPerZone
                     + " corrPieces=" + corridorPieces
                     + " mains=" + mainPieces + " bands=" + (corridorPieces - mainPieces)
+                    + " segs=" + s.MainSegments + " longest=" + s.MainLongestShare.ToString("F2")
+                    + " bend=" + s.MainBendDeg.ToString("F1")
                     + " corrArea=" + corrArea.ToString("F1")
                     + " corrShare=" + (s.PieceArea > 1f ? (corrArea / s.PieceArea).ToString("F3") : "n/a")
                     + " endsOnEdge=" + endsOnEdge
+                    + " par=" + (parRooms > 0 ? ((float)parNear / parRooms).ToString("F2") : "n/a")
                     + " frontage=" + s.RoomsWithFrontage
                     + " ratio=" + s.FrontageRatio.ToString("F3")
                     + " covered=" + s.CoveredArea.ToString("F1")
@@ -595,7 +612,9 @@ namespace EscapeFromWork.Tests
                 float share = corrArea / zone.Area;
                 string tag = Tag(seed) + "区域 " + z + "（" + zone.Grammar + "）走廊占比 ";
                 Assert.LessOrEqual(share, 0.21f, tag + (share * 100f).ToString("F1") + "%，超过 20% 上限");
-                Assert.GreaterOrEqual(share, 0.07f, tag + (share * 100f).ToString("F1") + "%，低于 7% 下限");
+                // 小区域（<3000㎡）只放得下 1 条带，占比天然偏低；下限放在全层合计上（见 FloorCorridorShare）。
+                if (zone.Area >= 3000f)
+                    Assert.GreaterOrEqual(share, 0.07f, tag + (share * 100f).ToString("F1") + "%，低于 7% 下限");
             }
         }
 
@@ -633,6 +652,150 @@ namespace EscapeFromWork.Tests
             }
             // cal4/cal5 的口径下不少开不了门的小房会降级成 Riser，普通办公房数量比 cal3 少，60 间足以覆盖形状。
             Assert.Greater(checkedRooms, 60, Tag(seed) + "普通办公房太少（" + checkedRooms + " 间），形状断言覆盖不足");
+        }
+
+        // ------------------------------------------------------------ 10. cal6：主街是折线，不许一条直廊贯穿全区
+
+        [Test]
+        public void ZoneMainIsBent([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            int checkedZones = 0;
+            for (int z = 0; z < plan.ZoneRegions.Count; z++)
+            {
+                ZoneFill.ZoneFillStats st = stats[z];
+                // 太小的区域放不下 2–3 段折线，跳过（seed 里通常只有 1 个区这么小）。
+                if (st.PieceArea < 400f) continue;
+
+                string tag = Tag(seed) + "区域 " + z + "（" + plan.ZoneRegions[z].Grammar + "，"
+                    + st.PieceArea.ToString("F0") + "㎡）主街 ";
+                Assert.GreaterOrEqual(st.MainSegments, 2, tag + "只有 " + st.MainSegments + " 段，应至少 2 段折线");
+                Assert.LessOrEqual(st.MainLongestShare, 0.70f + 1e-3f,
+                    tag + "最长段占主轴 " + (st.MainLongestShare * 100f).ToString("F1") + "%，应 ≤70%");
+                Assert.GreaterOrEqual(st.MainBendDeg, 12f - 1e-3f,
+                    tag + "最大转折 " + st.MainBendDeg.ToString("F1") + "°，应 ≥12°");
+                Assert.LessOrEqual(st.MainBendDeg, 35f + 1e-3f,
+                    tag + "最大转折 " + st.MainBendDeg.ToString("F1") + "°，超过 35° 上限");
+                checkedZones++;
+            }
+            Assert.Greater(checkedZones, 0, Tag(seed) + "没有任何足够大的区域可测主街折线");
+        }
+
+        // ------------------------------------------------------------ 11. cal6：房间朝向不许全部与区主轴平行
+
+        [Test]
+        public void RoomsAreNotAllParallelToZoneAxis([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            int checkedZones = 0;
+            for (int z = 0; z < plan.ZoneRegions.Count; z++)
+            {
+                Zone zone = plan.ZoneRegions[z];
+                if (zone.Pieces == null || zone.Pieces.Count == 0) continue;
+                Vector2 axis = ZoneAxis(zone);
+
+                List<float> diffs = new List<float>();
+                for (int i = 0; i < plan.Rooms.Count; i++)
+                {
+                    Room room = plan.Rooms[i];
+                    if (room.ZoneIndex != z) continue;
+                    if (room.Type != RoomType.Normal || room.Facility != FacilityKind.Office) continue;
+                    if (room.Outline == null || room.Outline.Length < 3) continue;
+                    PolyGeom.OrientedRect fit = PolyGeom.FitOrientedRect(room.Outline);
+                    Vector2 dir = fit.Length >= fit.Width
+                        ? fit.Dir
+                        : new Vector2(-fit.Dir.y, fit.Dir.x);
+                    diffs.Add(LineAngleDeg(dir, axis));
+                }
+                if (diffs.Count < 8) continue;
+
+                string tag = Tag(seed) + "区域 " + z + "（" + zone.Grammar + "，" + diffs.Count + " 间房）";
+                int axisAligned = 0;
+                for (int i = 0; i < diffs.Count; i++) if (diffs[i] < 5f) axisAligned++;
+                float alignedShare = axisAligned / (float)diffs.Count;
+                Assert.LessOrEqual(alignedShare, 0.60f + 1e-3f,
+                    tag + "与区主轴夹角 <5° 的房间占 " + (alignedShare * 100f).ToString("F1") + "%，应 ≤60%"
+                    + ClusterDump(diffs));
+
+                // 至少两个相差 ≥10° 的朝向簇，各占 ≥15%：以每间房自身角度为候选簇心、
+                // 统计 ±8° 邻域内的房间数，两个簇心相距 ≥10° 且各占总房数 ≥15% 才算成立。
+                bool found = false;
+                float need = 0.15f * diffs.Count;
+                for (int a = 0; a < diffs.Count && !found; a++)
+                {
+                    int supportA = 0;
+                    for (int i = 0; i < diffs.Count; i++)
+                        if (Mathf.Abs(diffs[i] - diffs[a]) <= 8f) supportA++;
+                    if (supportA < need) continue;
+                    for (int b = 0; b < diffs.Count; b++)
+                    {
+                        if (Mathf.Abs(diffs[b] - diffs[a]) < 10f) continue;
+                        int supportB = 0;
+                        for (int i = 0; i < diffs.Count; i++)
+                            if (Mathf.Abs(diffs[i] - diffs[b]) <= 8f) supportB++;
+                        if (supportB < need) continue;
+                        found = true;
+                        break;
+                    }
+                }
+                Assert.IsTrue(found, tag + "没有两个相差 ≥10° 的朝向簇（各占 ≥15%）：" + ClusterDump(diffs)
+                    + " need=" + need.ToString("F2") + " diffs=" + DiffsDump(diffs));
+                checkedZones++;
+            }
+            Assert.Greater(checkedZones, 0, Tag(seed) + "没有任何足够多房间的区域可测朝向分布");
+        }
+
+        /// <summary>朝向分箱（诊断用）。</summary>
+        static string DiffsDump(List<float> diffs)
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            for (int i = 0; i < diffs.Count; i++)
+            {
+                if (i > 0) sb.Append("/");
+                sb.Append(diffs[i].ToString("F1"));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>区域主轴：取本区最大凸块的最小外接矩形方向（与 Zone.Yaw 同向）。</summary>
+        static Vector2 ZoneAxis(Zone zone)
+        {
+            Vector2[] best = null;
+            float bestArea = -1f;
+            for (int i = 0; i < zone.Pieces.Count; i++)
+            {
+                Vector2[] p = zone.Pieces[i];
+                if (p == null || p.Length < 3) continue;
+                float a = PolyGeom.Area(p);
+                if (a > bestArea) { bestArea = a; best = p; }
+            }
+            if (best == null) return Vector2.right;
+            PolyGeom.OrientedRect fit = PolyGeom.FitOrientedRect(best);
+            return fit.Length >= fit.Width ? fit.Dir : new Vector2(-fit.Dir.y, fit.Dir.x);
+        }
+
+        /// <summary>两条无向直线之间的夹角（0–90°）。</summary>
+        static float LineAngleDeg(Vector2 a, Vector2 b)
+        {
+            float dot = Mathf.Abs(Vector2.Dot(a.normalized, b.normalized));
+            return Mathf.Acos(Mathf.Clamp(dot, -1f, 1f)) * Mathf.Rad2Deg;
+        }
+
+        static string ClusterDump(List<float> diffs)
+        {
+            int[] bins = new int[9];
+            for (int i = 0; i < diffs.Count; i++)
+            {
+                int b = Mathf.Clamp((int)Mathf.Floor(diffs[i] / 10f), 0, 8);
+                bins[b]++;
+            }
+            string s = "；朝向分箱(0-10/10-20/…)：";
+            for (int i = 0; i < bins.Length; i++) s += bins[i] + (i + 1 < bins.Length ? "/" : "");
+            return s;
         }
     }
 }

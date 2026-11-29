@@ -491,32 +491,58 @@ namespace EscapeFromWork.LevelGen
             center = Vector2.zero;
             radius = 0f;
             if (outline == null || outline.Length < 3) return false;
+            // samples 保留在签名里给调用方传"精度档"，实现已改成精确二分，不再用采样网格：
+            // 采样会随外接矩形朝向抖动（同一间房在局部系/世界系能差 0.2m），阈值判定跟着抖。
             if (samples < 2) samples = 2;
             RectF b = BoundsOf(outline);
             if (b.W <= 1e-4f || b.H <= 1e-4f) return false;
             OrientedRect fit = FitOrientedRect(outline);
-            Vector2 dir = fit.Dir.sqrMagnitude > 1e-8f ? fit.Dir.normalized : Vector2.right;
-            Vector2 perp = new Vector2(-dir.y, dir.x);
-            if (fit.Length <= 1e-4f || fit.Width <= 1e-4f) return false;
-            float best = 0f;
-            for (int iy = 0; iy <= samples; iy++)
+            float hi = Mathf.Max(fit.Length, fit.Width) * 0.5f;
+            if (hi <= 1e-4f) return false;
+
+            bool ccw = IsCcw(outline);
+            Vector2[] poly = new Vector2[outline.Length];
+            for (int i = 0; i < outline.Length; i++)
+                poly[i] = ccw ? outline[i] : outline[outline.Length - 1 - i];
+
+            float lo = 0f;
+            Vector2[] bestPoly = poly;
+            for (int it = 0; it < 40 && hi - lo > 5e-3f; it++)
             {
-                float v = -fit.Width * 0.5f + fit.Width * iy / samples;
-                for (int ix = 0; ix <= samples; ix++)
+                float mid = (lo + hi) * 0.5f;
+                Vector2[] shrunk = OffsetInward(poly, mid);
+                if (shrunk != null && shrunk.Length >= 3 && Area(shrunk) > 1e-4f)
                 {
-                    float u = -fit.Length * 0.5f + fit.Length * ix / samples;
-                    Vector2 q = fit.Center + dir * u + perp * v;
-                    if (!Contains(outline, q)) continue;
-                    float d = DistanceToEdge(outline, q);
-                    if (d > best)
-                    {
-                        best = d;
-                        center = q;
-                    }
+                    lo = mid;
+                    bestPoly = shrunk;
+                }
+                else
+                {
+                    hi = mid;
                 }
             }
-            radius = best;
-            return best > 0f;
+            if (lo <= 1e-4f) return false;
+            radius = lo;
+            center = Centroid(bestPoly);
+            return true;
+        }
+
+        /// <summary>凸多边形各边内缩 d（CCW 输入），退化时返回 null。</summary>
+        static Vector2[] OffsetInward(Vector2[] poly, float d)
+        {
+            Vector2[] cur = poly;
+            for (int i = 0; i < poly.Length; i++)
+            {
+                Vector2 a = poly[i];
+                Vector2 b = poly[(i + 1) % poly.Length];
+                Vector2 e = b - a;
+                float len = e.magnitude;
+                if (len < Eps) continue;
+                Vector2 n = new Vector2(-e.y, e.x) / len;
+                cur = ClipHalfPlane(cur, a + n * d, b + n * d);
+                if (cur == null || cur.Length < 3) return null;
+            }
+            return cur;
         }
 
         /// <summary>
