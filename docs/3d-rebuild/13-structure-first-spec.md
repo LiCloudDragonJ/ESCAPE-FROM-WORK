@@ -254,6 +254,18 @@ WP4 不能一次切换：几何、门、走廊切段三件事任何一件没跟�
 
 `ZoneStopPBias` / `ZoneMinAreaScale` 那套按 Theme 的系数在 4a 删掉（面积区间已在 `FloorGrammar` 里）。`SlicePlanner` / `ExtractionPlan` 里用 `Rect` 的地方这一期不改，AABB 近似可接受。
 
+**4d-2 白盒进游戏**：`FloorSpec.ZoneDriven = true` 时 `TowerRuntime.Initialize` 走区域管线；`FloorGeometry.UsePolyWalls = true`（`PolyWallBuilder` 已交付 4e-1，旧 `CollectWallBoxes` 保留为开关关闭路径）；`CollectVoidBoxes` 的多边形分支（4e-2 已交付）同时打开。验收：`TowerTest` 四层白盒截图能看出斜墙、房间格、走廊带；`ZoneDriven=false` 时旧 6 图与 `tower-plan-f3.png` 字节不变。
+
+### WP4 小区域与服务房（cal6 后新发现，接 4a/4d 之间）
+
+cal6 实测：seed1 的 z4（1644㎡ gallery）只剩 1 间 Normal 房 + 10 Riser + 7 Storage —— 主街 13.6% + 带网切掉一层后，剩余形状几乎全是楔形。这不是"参数没调好"，是**小区被主街+带网同时吃掉的必然结果**。规则：
+
+1. **区域面积 < 2600㎡**：不出主街（`MainSegments = 0`），只出 1–2 条 `CorridorWidth` 带；带宽取 2.7，不再 4.8。
+2. **区域面积 < 1800㎡**：只出 1 条带，且带必须贴着该区最长的那条共享边（就近接到边界走廊）。
+3. **服务区判定**：填充后若该区 `Normal` 房面积 / 区域面积 < 0.40，整区按服务区处理 —— `Zone.Theme` 改成 `Utilities` 或 `Infrastructure`（地面/墙裙/光温跟着换），语法改 `gallery` 或 `cubicle`，允许 Storage 占比高；但**必须保留 ≥1 条与边界走廊连通的区内走廊**，且 `Normal` 房 ≥1 间（值班室/控制室）。
+4. **禁止**：整区 0 间 Normal 房且没有区内走廊；整区 Normal 房面积占比 < 10% 却不改主题（宁可标成服务区，也不要假装是办公区）。
+5. 新增测试 `SmallZonesStayUsable`（seed 1/7/42：每个 < 2600㎡ 的区 ≥1 间 Normal 房，且 `Normal` 面积占比 ≥ 0.25 或主题属于服务类，两者其一成立）。
+
 **栅格与审计口径（WP4 必须一起做，否则审计会说谎）**：`FloorValidator.BuildGrid` 里房间那一格（WP2b 留的 `:52` `Stamp(g, r.Rect, inflate)`）改成 `StampSpace(g, r.Rect, r.Outline, inflate)` —— 旋转房间的 AABB 比真实面积大，会把不可走的地方算成可走、把连通性算乐观。只有真矩形（`IsRectOutline`）走 `Stamp` 快路径。`game/Assets/tests/EditMode/Fixtures/audit-seeds-1-20.txt` 在 WP4 里**重生成**，且单独一个 commit（`生成器(WP4): 重生成审计 fixture（区域填充后的新基线）`），好让重写前后的 diff 能分开看。
 
 验收（按包）：**4a/4b/4c** 各自新增测试全过 + 既有 327 条全过 + 旧 6 张平面图 SHA256 全等（开关关闭，输出不变）；**4d** 20 seed 非矩形率 ≥ 50%、`RoomScaleTests` / `FloorGeneratorTests`（不重叠 / 不出界 / 填满）全过、`OverlongCorridors = 0` / `MissingSideExits = 0` / `DeadEndCorridors = 0`、每条区内走廊至少一端接边界走廊（新测试）、`AddCornerCuts` 仍停用、出 2 seed 的 `plan-N.png` 与 `plan-N-zones.png` 供人工判图。
@@ -291,6 +303,7 @@ WP4 不能一次切换：几何、门、走廊切段三件事任何一件没跟�
 - 第一期不动切片 / 楼梯 / 撤离逻辑
 - 不用 `UnityEngine.Random`
 - 改完 `.cs` 必须 touch，否则 Unity 跑旧 DLL
+- **不要手写 `.meta`**：新建 `.cs` 后让 Unity 自己生成；GUID 必须是 32 位十六进制。工人手写 56 字符 base64 GUID 导致 `ZoneAxonRender.cs` 被 Unity 判为非法资产、`-executeMethod` 报 `class ... could not be found`（2026-11-29 已批量修正 40 个）
 - 中文 Markdown 不用 PowerShell 改写
 
 ## 6. 风险
