@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace EscapeFromWork.LevelGen
@@ -56,6 +56,16 @@ namespace EscapeFromWork.LevelGen
             public float MainBendDeg;
             /// <summary>本区房间在 plan.Rooms 里的起始下标（cal6：全层 Riser 兜底吸收用）。</summary>
             public int RoomFirst;
+            /// <summary>cal8：本区房间与"任何房间"的重叠对数（重叠面积 &gt; OverlapTol）。</summary>
+            public int OverlapPairs;
+            /// <summary>cal8：本区房间参与的重叠总面积（㎡）。</summary>
+            public float OverlapArea;
+            /// <summary>cal8：本区房间参与的最大单对重叠面积（㎡）。</summary>
+            public float OverlapMax;
+            /// <summary>cal9：本区普通房（RoomType.Normal）面积和（㎡）。</summary>
+            public float NormalArea;
+            /// <summary>cal9：本区是否被判成服务区（Normal 面积占比 &lt; 0.40），主题已改成 Utilities/Infrastructure。</summary>
+            public bool ServiceZone;
         }
 
         /// <summary>碎片判据：最小净宽（m）与最小面积（㎡），来自规格 4a 第 6 条。</summary>
@@ -75,6 +85,18 @@ namespace EscapeFromWork.LevelGen
         /// <summary>临街面判据：房间某面墙与本区走廊片共享边 ≥1.2m（容差 0.15m）。</summary>
         public const float FrontageTol = 0.15f;
         public const float FrontageMin = 1.2f;
+
+        // cal9：小区域规则（spec「WP4 小区域与服务房」）。小于 SmallZoneArea 的区不出主街，只出 1–2 条 2.7m 带；
+        // 小于 TightSmallZoneArea 的区只出 1 条带，且必须贴着该区最长的共享边（就近接边界走廊/过渡带）。
+        public const float SmallZoneArea = 2600f;
+        public const float TightSmallZoneArea = 1800f;
+        /// <summary>服务区判定：普通房面积 / 区域面积低于该值时整区改判为服务区。</summary>
+        public const float ServiceZoneNormalShare = 0.40f;
+
+        // cal8：房间轮廓互不重叠的判据。两间房的多边形交面积超过该阈值就算"重叠"（㎡）。
+        public const float OverlapTol = 0.5f;
+        /// <summary>合并候选（凸包）允许吞进来的"别人的面积"上限（㎡）；超过就放弃这次合并。</summary>
+        const float MergeOverlapTol = 0.05f;
 
         // cal4：区内走廊分级与密度目标。
         /// <summary>每区唯一一条贯穿主廊的宽度（m），Role=ZoneMain、Main=true。</summary>
@@ -133,9 +155,13 @@ namespace EscapeFromWork.LevelGen
         const float MinSliverWidth = 0.5f;
 
         static readonly List<ZoneFillStats> _lastStats = new List<ZoneFillStats>();
+        static readonly List<string> _overlapNotes = new List<string>();
 
         /// <summary>最近一次 Fill 的逐区域统计（引用会随下次 Fill 重置，测试请自行拷贝）。</summary>
         public static List<ZoneFillStats> LastStats { get { return _lastStats; } }
+
+        /// <summary>cal8：最近一次 Fill 的房间重叠明细（按面积降序，最多 8 条），供测试打到日志里。</summary>
+        public static List<string> LastOverlapNotes { get { return _overlapNotes; } }
 
         // ================================================================ 入口
 
@@ -147,6 +173,7 @@ namespace EscapeFromWork.LevelGen
         public static void Fill(FloorPlan plan, FloorSpec spec, System.Random rng)
         {
             _lastStats.Clear();
+            _overlapNotes.Clear();
             if (plan == null || plan.ZoneRegions == null) return;
             if (rng == null) rng = new System.Random(0);
 
@@ -159,6 +186,202 @@ namespace EscapeFromWork.LevelGen
             }
 
             AbsorbFloorRisers(plan);
+            MeasureOverlaps(plan);
+        }
+
+        /// <summary>
+        /// cal8：房间轮廓互不重叠是硬约束——每个房间按自己的边发墙，重叠处会冒出交叉墙/双墙。
+        /// 这里量一遍全层：两两凸多边形求交（房间都是凸的），记录对数/总面积/最大单对，并留几条明细。
+        /// </summary>
+        static void MeasureOverlaps(FloorPlan plan)
+        {
+            int n = plan.Rooms.Count;
+            List<float> areas = new List<float>();
+            List<string> notes = new List<string>();
+            for (int i = 0; i < n; i++)
+            {
+                Room ri = plan.Rooms[i];
+                if (ri.Outline == null || ri.Outline.Length < 3) continue;
+                for (int j = i + 1; j < n; j++)
+                {
+                    Room rj = plan.Rooms[j];
+                    if (rj.Outline == null || rj.Outline.Length < 3) continue;
+                    float ov = IntersectArea(ri.Outline, rj.Outline);
+                    if (ov <= OverlapTol) continue;
+                    areas.Add(ov);
+                    AttributeOverlap(ri.ZoneIndex, ov);
+                    if (rj.ZoneIndex != ri.ZoneIndex) AttributeOverlap(rj.ZoneIndex, ov);
+                    notes.Add("[" + i + "(" + ri.ZoneIndex + ")/" + j + "(" + rj.ZoneIndex + ")] " + ov.ToString("F2") + "㎡");
+                }
+            }
+
+            // 明细按面积降序留前 8 条
+            for (int a = 0; a < notes.Count; a++)
+            {
+                for (int b = a + 1; b < notes.Count; b++)
+                {
+                    if (areas[b] > areas[a])
+                    {
+                        float t = areas[a]; areas[a] = areas[b]; areas[b] = t;
+                        string s = notes[a]; notes[a] = notes[b]; notes[b] = s;
+                    }
+                }
+            }
+            for (int k = 0; k < notes.Count && k < 8; k++) _overlapNotes.Add(notes[k]);
+
+            MeasureRoomCorridor(plan);
+        }
+
+        /// <summary>
+        /// cal8：房间 ↔ 走廊的重叠按 `CorridorRole` 分组统计（引擎图里的长直线穿房疑似是
+        /// PolyDoorPolicy 加的喉道 ZoneSub / Vestibule 压到房间里）。同时报每条走廊的 Role 计数，
+        /// 以及每间房"临街"的走廊条数。
+        /// </summary>
+        static void MeasureRoomCorridor(FloorPlan plan)
+        {
+            string[] roleNames = { "ZoneMain", "ZoneSub", "Boundary", "LandmarkRing" };
+            int[] roleCount = new int[4];
+            int[] pairCount = new int[4];
+            float[] areaSum = new float[4];
+            float[] maxArea = new float[4];
+            int[] worstRoom = new int[4];
+            for (int k = 0; k < 4; k++) { worstRoom[k] = -1; maxArea[k] = 0f; }
+
+            int vestPairs = 0, svcPairs = 0, hallPairs = 0;
+            float vestArea = 0f, svcArea = 0f, hallArea = 0f;
+            int subPairsNoVest = 0;
+            float subAreaNoVest = 0f;
+            float subMaxNoVest = 0f;
+            int subWorstNoVest = -1;
+
+            for (int c = 0; c < plan.Corridors.Count; c++)
+            {
+                Corridor cc = plan.Corridors[c];
+                int rk = RoleIndex(cc.Role);
+                if (rk >= 0) roleCount[rk]++;
+            }
+
+            int adjacency = 0;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Vector2[] a = plan.Rooms[i].Outline;
+                if (a == null || a.Length < 3) continue;
+                int nearCorridors = 0;
+                for (int c = 0; c < plan.Corridors.Count; c++)
+                {
+                    Corridor cc = plan.Corridors[c];
+                    if (cc.Outline == null || cc.Outline.Length < 3) continue;
+                    if (PolyGeom.FindSharedEdge(a, cc.Outline, FrontageTol, FrontageMin).HasValue) nearCorridors++;
+                    float ov = IntersectArea(a, cc.Outline);
+                    if (ov <= MergeOverlapTol) continue;
+                    int rk = RoleIndex(cc.Role);
+                    if (rk >= 0)
+                    {
+                        pairCount[rk]++;
+                        areaSum[rk] += ov;
+                        if (ov > maxArea[rk]) { maxArea[rk] = ov; worstRoom[rk] = i; }
+                    }
+                    if (cc.Vestibule) { vestPairs++; vestArea += ov; }
+                    if (cc.Service) { svcPairs++; svcArea += ov; }
+                    if (cc.Hall) { hallPairs++; hallArea += ov; }
+                    if (cc.Role == CorridorRole.ZoneSub && !cc.Vestibule)
+                    {
+                        subPairsNoVest++;
+                        subAreaNoVest += ov;
+                        if (ov > subMaxNoVest) { subMaxNoVest = ov; subWorstNoVest = i; }
+                    }
+                }
+                adjacency += nearCorridors;
+            }
+
+            string roleLine = "";
+            for (int k = 0; k < 4; k++)
+            {
+                if (k > 0) roleLine += ",";
+                roleLine += roleNames[k] + ":" + roleCount[k];
+            }
+            _overlapNotes.Add("[corr roles] " + roleLine
+                + " | pairs=" + string.Join(",", pairCount)
+                + " | total=" + string.Join(",", new string[]
+                {
+                    areaSum[0].ToString("F2"), areaSum[1].ToString("F2"),
+                    areaSum[2].ToString("F2"), areaSum[3].ToString("F2")
+                })
+                + " | max=" + string.Join(",", new string[]
+                {
+                    maxArea[0].ToString("F2"), maxArea[1].ToString("F2"),
+                    maxArea[2].ToString("F2"), maxArea[3].ToString("F2")
+                }));
+            _overlapNotes.Add("[corr flags] vestibule pairs=" + vestPairs + " area=" + vestArea.ToString("F2")
+                + " | service pairs=" + svcPairs + " area=" + svcArea.ToString("F2")
+                + " | hall pairs=" + hallPairs + " area=" + hallArea.ToString("F2")
+                + " | ZoneSub-noVest pairs=" + subPairsNoVest + " area=" + subAreaNoVest.ToString("F2")
+                + " max=" + subMaxNoVest.ToString("F2") + " worstRoom=" + subWorstNoVest
+                + " | roomCorridorAdjacency=" + adjacency);
+        }
+
+        static int RoleIndex(CorridorRole role)
+        {
+            switch (role)
+            {
+                case CorridorRole.ZoneMain: return 0;
+                case CorridorRole.ZoneSub: return 1;
+                case CorridorRole.Boundary: return 2;
+                case CorridorRole.LandmarkRing: return 3;
+                default: return -1;
+            }
+        }
+
+        static void AttributeOverlap(int zoneIndex, float area)
+        {
+            for (int z = 0; z < _lastStats.Count; z++)
+            {
+                if (_lastStats[z].ZoneIndex != zoneIndex) continue;
+                ZoneFillStats st = _lastStats[z];
+                st.OverlapPairs++;
+                st.OverlapArea += area;
+                if (area > st.OverlapMax) st.OverlapMax = area;
+                _lastStats[z] = st;
+                return;
+            }
+        }
+
+        /// <summary>两个凸多边形的交面积（㎡）；包围盒不交时直接 0。</summary>
+        static float IntersectArea(Vector2[] a, Vector2[] b)
+        {
+            if (a == null || b == null || a.Length < 3 || b.Length < 3) return 0f;
+            RectF ra = PolyGeom.BoundsOf(a);
+            RectF rb = PolyGeom.BoundsOf(b);
+            if (ra.XMax <= rb.X || rb.XMax <= ra.X || ra.YMax <= rb.Y || rb.YMax <= ra.Y) return 0f;
+            Vector2[] inter = PolyGeom.IntersectConvex(a, b);
+            return inter != null && inter.Length >= 3 ? PolyGeom.Area(inter) : 0f;
+        }
+
+        /// <summary>合并候选不能吞别的叶子：任何一块的面积交超过 MergeOverlapTol 就否决。</summary>
+        static bool StealsFromLeaves(Vector2[] candidate, List<Vector2[]> leaves, int skipA, int skipB)
+        {
+            for (int k = 0; k < leaves.Count; k++)
+            {
+                if (k == skipA || k == skipB) continue;
+                if (IntersectArea(candidate, leaves[k]) > MergeOverlapTol) return true;
+            }
+            return false;
+        }
+
+        /// <summary>世界系：合并候选不能吞别的房间或走廊。</summary>
+        static bool StealsFromRooms(FloorPlan plan, Vector2[] candidate, int skipA, int skipB, int corridorSkip)
+        {
+            for (int k = 0; k < plan.Rooms.Count; k++)
+            {
+                if (k == skipA || k == skipB) continue;
+                if (IntersectArea(candidate, plan.Rooms[k].Outline) > MergeOverlapTol) return true;
+            }
+            for (int c = 0; c < plan.Corridors.Count; c++)
+            {
+                if (c == corridorSkip) continue;
+                if (IntersectArea(candidate, plan.Corridors[c].Outline) > MergeOverlapTol) return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -234,6 +457,121 @@ namespace EscapeFromWork.LevelGen
         }
 
         // ================================================================ 单区
+
+        /// <summary>
+        /// cal9：按本区房间的最终类型重扫统计。合并/降级/服务区切值班室都会改房间数与类型，
+        /// 增量计数会漏，所以每道兜底之后都从 plan.Rooms 重算一次。
+        /// </summary>
+        static void ClassifyZoneRooms(FloorPlan plan, int roomsStart, int corridorStart,
+            out int normalRooms, out float normalSum, out int riserRooms, out float riserSum,
+            out int storageRooms, out float storageSum, out int withFrontage)
+        {
+            normalRooms = 0;
+            normalSum = 0f;
+            riserRooms = 0;
+            riserSum = 0f;
+            storageRooms = 0;
+            storageSum = 0f;
+            withFrontage = 0;
+            for (int i = roomsStart; i < plan.Rooms.Count; i++)
+            {
+                Room room = plan.Rooms[i];
+                float area = PolyGeom.Area(room.Outline);
+                if (room.Type == RoomType.Riser)
+                {
+                    riserRooms++;
+                    riserSum += area;
+                    continue;
+                }
+                if (room.Type == RoomType.Storage)
+                {
+                    storageRooms++;
+                    storageSum += area;
+                    continue;
+                }
+                if (room.Type != RoomType.Normal) continue;
+                normalRooms++;
+                normalSum += area;
+                if (HasFrontage(plan, room.Outline, corridorStart)) withFrontage++;
+            }
+        }
+
+        /// <summary>
+        /// cal9：服务区必须留一间值班室/控制室（60–90㎡ 的 RoomType.Normal）。
+        /// 做法：从本区最大的一间 Storage/Riser 里沿长轴切一刀，取满足普通房形状的那半间改成 Normal，
+        /// 剩下那半仍保留原类型（服务空间还在）。切不出来就整间就地改判（也必须过普通房形状）。
+        /// </summary>
+        static void EnsureDutyRoom(FloorPlan plan, int roomsStart, ref int rooms)
+        {
+            int best = -1;
+            float bestArea = 0f;
+            for (int i = roomsStart; i < plan.Rooms.Count; i++)
+            {
+                Room r = plan.Rooms[i];
+                if (r.Type == RoomType.Normal) return;   // 已经有普通房，不用补
+                float a = PolyGeom.Area(r.Outline);
+                if (a > bestArea) { bestArea = a; best = i; }
+            }
+            if (best < 0 || bestArea < 56f) return;
+
+            Room room = plan.Rooms[best];
+            Vector2[] outline = room.Outline;
+            if (outline == null || outline.Length < 3) return;
+
+            PolyGeom.OrientedRect fit = PolyGeom.FitOrientedRect(outline);
+            Vector2 dir = fit.Dir.sqrMagnitude > 1e-6f ? fit.Dir.normalized : Vector2.right;
+            Vector2 perp = new Vector2(-dir.y, dir.x);
+            float lo, hi;
+            ProjectOne(outline, dir, out lo, out hi);
+            float span = hi - lo;
+            float cross = Mathf.Clamp(Mathf.Min(fit.Length, fit.Width), 1f, 400f);
+            Vector2 center = PolyGeom.Centroid(outline);
+            float alongPerp = Vector2.Dot(center, perp);
+
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                float want = 74f - attempt * 4f;      // 74/70/66/62/58/54 → 取 56–90 的第一块
+                if (want < 56f) break;
+                float cutLen = want / cross;
+                if (cutLen > span - 6f) continue;
+                Vector2 origin = dir * (lo + cutLen) + perp * alongPerp;
+                var cut = PolyGeom.SplitByLine(outline, origin, dir);
+                Vector2[] head = cut.left;
+                Vector2[] tail = cut.right;
+                if (head == null || head.Length < 3 || tail == null || tail.Length < 3) continue;
+                float headArea = PolyGeom.Area(head);
+                if (headArea < 56f || headArea > 90f) continue;
+                if (!RoomShapeOk(head)) continue;
+
+                Room duty = new Room();
+                duty.Outline = EnsureCcw(head);
+                duty.Rect = PolyGeom.BoundsOf(duty.Outline);
+                duty.ZoneIndex = room.ZoneIndex;
+                duty.Type = RoomType.Normal;
+                duty.Facility = FacilityKind.Office;
+                duty.Yaw = room.Yaw;
+                duty.HasDoor = false;
+                duty.CorridorIndex = -1;
+                duty.DoorToCorridor = false;
+                duty.ExtraDoors = null;
+                duty.Cuts = null;
+                plan.Rooms.Add(duty);
+
+                room.Outline = EnsureCcw(tail);
+                room.Rect = PolyGeom.BoundsOf(room.Outline);
+                plan.Rooms[best] = room;
+                rooms++;
+                return;
+            }
+
+            // 退路：整间就地改判（仍要过普通房形状，否则宁可留作服务空间）。
+            if (bestArea >= 56f && RoomShapeOk(outline))
+            {
+                room.Type = RoomType.Normal;
+                room.Facility = FacilityKind.Office;
+                plan.Rooms[best] = room;
+            }
+        }
 
         static void FillZone(FloorPlan plan, FloorSpec spec, System.Random rng, int zoneIndex, ref ZoneFillStats stats)
         {
@@ -443,33 +781,16 @@ namespace EscapeFromWork.LevelGen
             rooms -= merged;
 
             // ---- 5. 临街面 & 服务空间统计：直接从本区产出的房间算，避免增量计数漏掉合并/降级 ----
-            int withFrontage = 0;
-            int normalRooms = 0;
-            int riserRooms = 0;
-            int storageRooms = 0;
-            float riserSum = 0f;
-            float storageSum = 0f;
-            for (int i = roomsStart; i < plan.Rooms.Count; i++)
-            {
-                Room room = plan.Rooms[i];
-                float roomArea = PolyGeom.Area(room.Outline);
-                if (room.Type == RoomType.Riser)
-                {
-                    riserRooms++;
-                    riserSum += roomArea;
-                    continue;
-                }
-                if (room.Type == RoomType.Storage)
-                {
-                    storageRooms++;
-                    storageSum += roomArea;
-                    continue;
-                }
-                if (room.Type != RoomType.Normal) continue;
-                normalRooms++;
-                bool frontage = HasFrontage(plan, room.Outline, corridorStart);
-                if (frontage) withFrontage++;
-            }
+            int withFrontage;
+            int normalRooms;
+            int riserRooms;
+            int storageRooms;
+            float riserSum;
+            float storageSum;
+            float normalSum;
+            ClassifyZoneRooms(plan, roomsStart, corridorStart,
+                out normalRooms, out normalSum, out riserRooms, out riserSum,
+                out storageRooms, out storageSum, out withFrontage);
 
             // cal5 兜底：Storage（临街畸形间）太多时，把最大的几间并回相邻走廊，压到 ≤20%。
             // 但并回走廊会抬高 corridorShare，所以按"走廊预算"再卡一道：并完不许超过 CorridorShareMax。
@@ -509,6 +830,23 @@ namespace EscapeFromWork.LevelGen
                 }
             }
 
+            // cal9：服务区判定（spec「WP4 小区域与服务房」第 3/4 条）——
+            // 普通房面积占比 < 40% 的区不再假装是办公区：主题改 Utilities/Infrastructure（地面/墙裙/光温跟着换），
+            // 语法改 gallery/cubicle，允许 Storage 占比高；但必须留至少一间值班室（60–90㎡ 的 Normal）。
+            float zonePieceArea = Mathf.Max(1f, stats.PieceArea);
+            if (normalSum / zonePieceArea < ServiceZoneNormalShare)
+            {
+                Zone z0 = plan.ZoneRegions[zoneIndex];
+                z0.Theme = rng.Next(2) == 0 ? FloorTheme.Utilities : FloorTheme.Infrastructure;
+                z0.Grammar = rng.Next(2) == 0 ? "gallery" : "cubicle";
+                plan.ZoneRegions[zoneIndex] = z0;
+                stats.ServiceZone = true;
+                EnsureDutyRoom(plan, roomsStart, ref rooms);
+                ClassifyZoneRooms(plan, roomsStart, corridorStart,
+                    out normalRooms, out normalSum, out riserRooms, out riserSum,
+                    out storageRooms, out storageSum, out withFrontage);
+            }
+
             stats.Rooms = rooms;
             stats.Corridors = corridors;
             stats.CoveredArea = covered;
@@ -517,6 +855,7 @@ namespace EscapeFromWork.LevelGen
             stats.RiserArea = riserSum;
             stats.Storages = storageRooms;
             stats.StorageArea = storageSum;
+            stats.NormalArea = normalSum;
             stats.CorridorsPerZone = zoneCorridors;
             stats.RoomsWithFrontage = withFrontage;
             stats.FrontageRatio = normalRooms > 0 ? withFrontage / (float)normalRooms : 0f;
@@ -874,9 +1213,29 @@ namespace EscapeFromWork.LevelGen
             float crossSpan = Mathf.Min(bounds.W, bounds.H);
             Vector2 center = bounds.Center;
 
+            // cal9：小区域（<2600㎡）不出主街 —— 主街 + 带网同时切会把剩余形状全啃成楔形
+            // （cal6 的 seed1 z4 只剩 1 间普通房）。这里只沿"该区最长的共享边"铺 1–2 条 2.7m 带。
+            if (area < SmallZoneArea)
+            {
+                List<CorridorCarve> smallCarves = new List<CorridorCarve>();
+                float smallCarved = 0f;
+                List<Vector2[]> smallWork = CarveSmallZoneBands(smallCarves, pieces, boundaries, axisDir,
+                    spacing, subWidth, area, ref smallCarved);
+                subBands = smallCarves.Count;
+                for (int i = 0; i < smallCarves.Count; i++)
+                {
+                    CorridorCarve c = smallCarves[i];
+                    AddCorridor(plan, TransformPoly(c.Outline, frame, false), frame.DirToWorld(c.Dir), c.Role, c.Main);
+                    covered += PolyGeom.Area(c.Outline);
+                    corridors++;
+                    zoneCorridors++;
+                }
+                return smallWork;
+            }
+
             // cal6：小区域（<2600㎡）里 4.8m 主街会把整区切碎成斜条，宽度收到 3.6m（仍在 ZoneMain 帧口径 ±1.5 内）。
             float mainW = mainWidth;
-            float nodeSize = area < 2600f ? 4f : MainNodeSize * 1.4f;
+            float nodeSize = MainNodeSize * 1.4f;
             List<CorridorCarve> carves = new List<CorridorCarve>();
             float carvedArea = 0f;
             List<Vector2[]> work = pieces;
@@ -887,7 +1246,7 @@ namespace EscapeFromWork.LevelGen
             float halfSpan = axisLen * 0.5f;
             float offsetCap = Mathf.Min(Mathf.Max(crossSpan * 0.42f, halfSpan * 0.12f), halfSpan * 0.55f);
             if (offsetCap < 2.5f) offsetCap = 2.5f;
-            int segCount = area < 2600f ? 2 : 2 + rng.Next(2);
+            int segCount = 2 + rng.Next(2);
             List<Vector2> pts = BuildMainPath(center, axisDir, axisPerp, axisLen, halfSpan, offsetCap, rng, segCount);
 
             // 首末段各外伸 6m（这段在区域外，被裁剪吃掉），保证折线真的顶到区域边界上。
@@ -1095,6 +1454,79 @@ namespace EscapeFromWork.LevelGen
                 covered += PolyGeom.Area(c.Outline);
                 corridors++;
                 zoneCorridors++;
+            }
+            return work;
+        }
+
+        /// <summary>
+        /// cal9：小区域（&lt;2600㎡）的带网。不出主街，只沿"该区最长的共享边"（区域凸块 ↔ 边界走廊）铺
+        /// 1–2 条 2.7m 带：带的外侧边正好落在那条共享边上，与边界走廊边对边相接（就近接过渡带）。
+        /// 区域 &lt;1800㎡ 时只出 1 条；1800–2600㎡ 允许第 2 条（平行、往里挪一个间距）。
+        /// </summary>
+        static List<Vector2[]> CarveSmallZoneBands(List<CorridorCarve> carves, List<Vector2[]> pieces,
+            List<Vector2[]> boundaries, Vector2 fallbackDir, float spacing, float width, float area, ref float carvedArea)
+        {
+            List<Vector2[]> work = pieces;
+            if (work == null || work.Count == 0) return work;
+            if (width < 0.5f) width = ZoneSubWidth;
+
+            // 1. 最长共享边（区域凸块 ↔ 边界走廊）。找不到就退回"过区域中心的轴向带"。
+            Vector2 dirT = fallbackDir.sqrMagnitude > 1e-6f ? fallbackDir.normalized : Vector2.right;
+            Vector2 anchor = UnionBounds(work).Center;
+            Vector2 inward = Vector2.zero;
+            float bestLen = 0f;
+            if (boundaries != null)
+            {
+                for (int i = 0; i < work.Count; i++)
+                {
+                    for (int b = 0; b < boundaries.Count; b++)
+                    {
+                        PolyGeom.SharedEdge? se = PolyGeom.FindSharedEdge(work[i], boundaries[b], BoundaryTol, 1f);
+                        if (!se.HasValue) continue;
+                        PolyGeom.SharedEdge e = se.Value;
+                        if (e.Length <= bestLen) continue;
+                        Vector2 d = e.End - e.Start;
+                        if (d.sqrMagnitude < 1e-6f) continue;
+                        Vector2 dir = d.normalized;
+                        Vector2 mid = (e.Start + e.End) * 0.5f;
+                        Vector2 n = new Vector2(-dir.y, dir.x);
+                        if (!PolyGeom.Contains(work[i], mid + n)) n = -n;
+                        if (!PolyGeom.Contains(work[i], mid + n)) continue;
+                        bestLen = e.Length;
+                        dirT = dir;
+                        anchor = mid;
+                        inward = n;
+                    }
+                }
+            }
+            bool edgeHug = bestLen > 0f && inward.sqrMagnitude > 1e-6f;
+            if (!edgeHug) inward = new Vector2(-dirT.y, dirT.x);
+
+            float lo, hi;
+            ProjectRange(work, dirT, out lo, out hi);
+            float length = Mathf.Max(3f, hi - lo) + 2f;
+            float budget = area * CorridorShareMax * 0.95f;
+            int bands = area < TightSmallZoneArea ? 1 : 2;
+            float spacingEff = Mathf.Clamp(spacing > 0.01f ? spacing : 22f, 20f, 26f);
+
+            for (int k = 0; k < bands; k++)
+            {
+                Vector2 bandCenter;
+                if (edgeHug)
+                {
+                    // 外侧边贴在共享边上；第 2 条往里挪 spacingEff，仍与区域边界平行。
+                    bandCenter = anchor + inward * (width * 0.5f + k * spacingEff);
+                }
+                else
+                {
+                    bandCenter = anchor + inward * (k * spacingEff - (bands - 1) * spacingEff * 0.5f);
+                }
+                if (carvedArea + width * length > budget) break;
+                int before = carves.Count;
+                work = CarveShapeTo(carves, work,
+                    EnsureCcw(PolyGeom.OrientedRectPoly(bandCenter, dirT, length, width)),
+                    dirT, width, CorridorRole.ZoneSub, false, ref carvedArea);
+                if (carves.Count == before) continue;
             }
             return work;
         }
@@ -1760,6 +2192,7 @@ namespace EscapeFromWork.LevelGen
                         if (m == null) continue;
                         if (PolyGeom.Area(m) > maxRoom * 1.2f) continue;   // 并完超过 1.2×Max 就找下一个邻叶
                         if (!RoomShapeOk(m)) continue;                     // cal4：并完必须还是可住的形状
+                        if (StealsFromLeaves(m, work, i, j)) continue;      // cal8：凸包不能吞掉第三块叶子的面积
                         bestLen = se.Value.Length;
                         best = j;
                         merged = m;
@@ -1815,6 +2248,7 @@ namespace EscapeFromWork.LevelGen
                         if (m == null) continue;
                         if (PolyGeom.Area(m) > cap) continue;
                         if (!RoomShapeOk(m)) continue;
+                        if (StealsFromLeaves(m, work, i, j)) continue;      // cal8：不许凸包吞第三块叶
                         // 优先并进临街叶（一步到位）；实在没有临街邻居时，退而并入另一个内部叶，
                         // 让"内部的内部"逐圈并到外圈，最终由外圈带回临街面。
                         float score = se.Value.Length + (HasFrontage(work[j], lines) ? 100f : 0f);
@@ -1856,6 +2290,7 @@ namespace EscapeFromWork.LevelGen
                         if (m == null) continue;
                         if (PolyGeom.Area(m) > GrandRoomMax) continue;
                         if (!RoomShapeOk(m)) continue;
+                        if (StealsFromLeaves(m, work, i, j)) continue;      // cal8
                         bestLen = se.Value.Length;
                         best = j;
                         merged = m;
@@ -1907,6 +2342,7 @@ namespace EscapeFromWork.LevelGen
                         if (m == null) continue;
                         if (PolyGeom.Area(m) > GrandRoomMax * 2f) continue;
                         if (!RoomShapeOk(m)) continue;
+                        if (StealsFromRooms(plan, m, i, j, -1)) continue;   // cal8：不许凸包吞邻房/走廊
                         bestScore = score;
                         best = j;
                         merged = m;
@@ -1961,6 +2397,7 @@ namespace EscapeFromWork.LevelGen
                             if (area > 150f) continue;
                         }
                         else if (!RoomShapeOk(m)) continue;
+                        if (StealsFromRooms(plan, m, i, j, -1)) continue;   // cal8
                         bestLen = se.Value.Length;
                         best = j;
                         merged = m;

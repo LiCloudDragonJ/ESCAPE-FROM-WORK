@@ -266,6 +266,265 @@ namespace EscapeFromWork.Tests
             }
         }
 
+        // ------------------------------------------------------------ cal8 房间互不重叠
+
+        /// <summary>
+        /// cal8：房间轮廓必须互不重叠（每个房间按自己的边发墙，重叠处会冒交叉墙/双墙）。
+        /// 重叠对数/总面积/最大单对由 ZoneFill.MeasureOverlaps 记在 LastStats 上，这里独立复算一遍做交叉验证。
+        /// </summary>
+        [Test]
+        public void RoomsNeverOverlapEachOther([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            int pairs = 0;
+            float total = 0f;
+            float max = 0f;
+            int worstI = -1, worstJ = -1;
+            int finePairs = 0;      // >0.01㎡：只在日志里报，用来区分"数值残渣"和"真重叠"
+            float fineTotal = 0f;
+
+            float roomArea = 0f;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                if (plan.Rooms[i].Outline != null && plan.Rooms[i].Outline.Length >= 3)
+                    roomArea += PolyGeom.Area(plan.Rooms[i].Outline);
+            }
+
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Vector2[] a = plan.Rooms[i].Outline;
+                if (a == null || a.Length < 3) continue;
+                for (int j = i + 1; j < plan.Rooms.Count; j++)
+                {
+                    Vector2[] b = plan.Rooms[j].Outline;
+                    if (b == null || b.Length < 3) continue;
+                    Vector2[] inter = PolyGeom.IntersectConvex(a, b);
+                    if (inter == null || inter.Length < 3) continue;
+                    float area = PolyGeom.Area(inter);
+                    if (area <= 1e-2f) continue;
+                    finePairs++;
+                    fineTotal += area;
+                    if (area <= ZoneFill.OverlapTol) continue;
+                    pairs++;
+                    total += area;
+                    if (area > max)
+                    {
+                        max = area;
+                        worstI = i;
+                        worstJ = j;
+                    }
+                }
+            }
+
+            // 房间 + 走廊覆盖：房间并集本身不可能到 95%（走廊占 15% 左右），所以并集口径里把走廊算进来；
+            // 房间单独的口径也打在日志里。
+            float corridorArea = 0f;
+            for (int c = 0; c < plan.Corridors.Count; c++)
+            {
+                if (plan.Corridors[c].Outline != null && plan.Corridors[c].Outline.Length >= 3)
+                    corridorArea += PolyGeom.Area(plan.Corridors[c].Outline);
+            }
+            float roomCorrOverlap = 0f;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Vector2[] a = plan.Rooms[i].Outline;
+                if (a == null || a.Length < 3) continue;
+                for (int c = 0; c < plan.Corridors.Count; c++)
+                {
+                    Vector2[] b = plan.Corridors[c].Outline;
+                    if (b == null || b.Length < 3) continue;
+                    Vector2[] inter = PolyGeom.IntersectConvex(a, b);
+                    if (inter != null && inter.Length >= 3) roomCorrOverlap += PolyGeom.Area(inter);
+                }
+            }
+
+            float pieceArea = 0f;
+            float pieceSkipped = 0f;
+            for (int i = 0; i < stats.Count; i++)
+            {
+                pieceArea += stats[i].PieceArea;
+                pieceSkipped += stats[i].SkippedArea;
+            }
+            float occupied = roomArea + corridorArea - roomCorrOverlap;
+            float frontage = 0f;
+            for (int i = 0; i < stats.Count; i++) frontage += stats[i].RoomsWithFrontage;
+
+            int statPairs = 0;
+            float statTotal = 0f, statMax = 0f;
+            for (int i = 0; i < stats.Count; i++)
+            {
+                statPairs += stats[i].OverlapPairs;
+                statTotal += stats[i].OverlapArea;
+                if (stats[i].OverlapMax > statMax) statMax = stats[i].OverlapMax;
+            }
+
+            Debug.Log("[ZFOVL] seed=" + seed + " rooms=" + plan.Rooms.Count
+                + " pairs(>=" + ZoneFill.OverlapTol.ToString("F1") + ")=" + pairs
+                + " total=" + total.ToString("F3") + " max=" + max.ToString("F3")
+                + " worst=[" + worstI + "/" + worstJ + "]"
+                + " fine(>0.01)=" + finePairs + " fineTotal=" + fineTotal.ToString("F3")
+                + " | stats pairs=" + statPairs + " total=" + statTotal.ToString("F3")
+                + " max=" + statMax.ToString("F3")
+                + " | roomArea=" + roomArea.ToString("F1") + " corrArea=" + corridorArea.ToString("F1")
+                + " roomCorrOverlap=" + roomCorrOverlap.ToString("F1")
+                + " pieces=" + pieceArea.ToString("F1") + " skipped=" + pieceSkipped.ToString("F1")
+                + " roomShare=" + (pieceArea > 1f ? (roomArea / pieceArea).ToString("F3") : "n/a")
+                + " occupiedShare=" + (pieceArea > 1f ? (occupied / (pieceArea - pieceSkipped)).ToString("F3") : "n/a")
+                + " frontage=" + frontage);
+
+            // 房间 ↔ 走廊按角色分组：ZoneFill 里的 LastOverlapNotes 是最后一次 Fill 的（静态、会被别的
+            // 测试覆盖），这里独立复算，作为报告用的权威数字。
+            string[] roleNames = { "ZoneMain", "ZoneSub", "Boundary", "LandmarkRing" };
+            int[] roleCount = new int[4];
+            int[] rolePairs = new int[4];
+            float[] roleArea = new float[4];
+            float[] roleMax = new float[4];
+            int[] roleWorstRoom = new int[4];
+            for (int k = 0; k < 4; k++) roleWorstRoom[k] = -1;
+            int vestPairs = 0, svcPairs = 0, hallPairs = 0;
+            float vestArea = 0f, svcArea = 0f, hallArea = 0f;
+            int subPairs = 0;
+            float subArea = 0f, subMax = 0f;
+            int subWorst = -1;
+
+            for (int c = 0; c < plan.Corridors.Count; c++)
+            {
+                int rk = RoleIdx(plan.Corridors[c].Role);
+                if (rk >= 0) roleCount[rk]++;
+            }
+            int adjacency = 0;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Vector2[] a = plan.Rooms[i].Outline;
+                if (a == null || a.Length < 3) continue;
+                for (int c = 0; c < plan.Corridors.Count; c++)
+                {
+                    Vector2[] b = plan.Corridors[c].Outline;
+                    if (b == null || b.Length < 3) continue;
+                    if (PolyGeom.FindSharedEdge(a, b, ZoneFill.FrontageTol, ZoneFill.FrontageMin).HasValue) adjacency++;
+                }
+            }
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Vector2[] a = plan.Rooms[i].Outline;
+                if (a == null || a.Length < 3) continue;
+                for (int c = 0; c < plan.Corridors.Count; c++)
+                {
+                    Corridor cor = plan.Corridors[c];
+                    Vector2[] b = cor.Outline;
+                    if (b == null || b.Length < 3) continue;
+                    Vector2[] inter2 = PolyGeom.IntersectConvex(a, b);
+                    if (inter2 == null || inter2.Length < 3) continue;
+                    float ov = PolyGeom.Area(inter2);
+                    if (ov <= 0.05f) continue;
+                    int rk = RoleIdx(cor.Role);
+                    if (rk >= 0)
+                    {
+                        rolePairs[rk]++;
+                        roleArea[rk] += ov;
+                        if (ov > roleMax[rk]) { roleMax[rk] = ov; roleWorstRoom[rk] = i; }
+                    }
+                    if (cor.Vestibule) { vestPairs++; vestArea += ov; }
+                    if (cor.Service) { svcPairs++; svcArea += ov; }
+                    if (cor.Hall) { hallPairs++; hallArea += ov; }
+                    if (cor.Role == CorridorRole.ZoneSub && !cor.Vestibule)
+                    {
+                        subPairs++;
+                        subArea += ov;
+                        if (ov > subMax) { subMax = ov; subWorst = i; }
+                    }
+                }
+            }
+
+            Debug.Log("[ZFOVL] seed=" + seed + " corrRoles ZoneMain:" + roleCount[0] + ",ZoneSub:" + roleCount[1]
+                + ",Boundary:" + roleCount[2] + ",LandmarkRing:" + roleCount[3]
+                + " | roomCorrPairs=" + rolePairs[0] + "," + rolePairs[1] + "," + rolePairs[2] + "," + rolePairs[3]
+                + " | roomCorrArea=" + roleArea[0].ToString("F2") + "," + roleArea[1].ToString("F2")
+                + "," + roleArea[2].ToString("F2") + "," + roleArea[3].ToString("F2")
+                + " | roomCorrMax=" + roleMax[0].ToString("F2") + "," + roleMax[1].ToString("F2")
+                + "," + roleMax[2].ToString("F2") + "," + roleMax[3].ToString("F2"));
+            Debug.Log("[ZFOVL] seed=" + seed + " corrFlags vestibule=" + vestPairs + "/" + vestArea.ToString("F2")
+                + " service=" + svcPairs + "/" + svcArea.ToString("F2")
+                + " hall=" + hallPairs + "/" + hallArea.ToString("F2")
+                + " | ZoneSub-noVest gaps=" + subPairs + " area=" + subArea.ToString("F2")
+                + " max=" + subMax.ToString("F2") + " worstRoom=" + subWorst
+                + " | roomCorrAdjacency=" + adjacency);
+
+            // 边界走廊（plan.ZoneBoundaries 不在 plan.Corridors 里，但引擎会按墙发）与房间的重叠。
+            int bPairs = 0;
+            float bArea = 0f, bMax = 0f;
+            int bWorstRoom = -1, bWorstZone = -1;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Vector2[] a = plan.Rooms[i].Outline;
+                if (a == null || a.Length < 3) continue;
+                for (int b = 0; b < plan.ZoneBoundaries.Count; b++)
+                {
+                    Vector2[] bo = plan.ZoneBoundaries[b].Outline;
+                    if (bo == null || bo.Length < 3) continue;
+                    Vector2[] ip = PolyGeom.IntersectConvex(a, bo);
+                    if (ip == null || ip.Length < 3) continue;
+                    float ov = PolyGeom.Area(ip);
+                    if (ov <= 0.05f) continue;
+                    bPairs++;
+                    bArea += ov;
+                    if (ov > bMax) { bMax = ov; bWorstRoom = i; bWorstZone = plan.Rooms[i].ZoneIndex; }
+                }
+            }
+
+            // 走廊片两两重叠（ZoneConnect 的边界走廊与本区走廊之间也算一次）。
+            int cPairs = 0;
+            float cArea = 0f, cMax = 0f;
+            for (int x = 0; x < plan.Corridors.Count; x++)
+            {
+                Vector2[] a = plan.Corridors[x].Outline;
+                if (a == null || a.Length < 3) continue;
+                for (int y = x + 1; y < plan.Corridors.Count; y++)
+                {
+                    Vector2[] bb = plan.Corridors[y].Outline;
+                    if (bb == null || bb.Length < 3) continue;
+                    Vector2[] ip = PolyGeom.IntersectConvex(a, bb);
+                    if (ip == null || ip.Length < 3) continue;
+                    float ov = PolyGeom.Area(ip);
+                    if (ov <= 0.05f) continue;
+                    cPairs++;
+                    cArea += ov;
+                    if (ov > cMax) cMax = ov;
+                }
+            }
+
+            int crossPairs = 0;
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Vector2[] a = plan.Rooms[i].Outline;
+                if (a == null || a.Length < 3) continue;
+                for (int j = i + 1; j < plan.Rooms.Count; j++)
+                {
+                    if (plan.Rooms[j].ZoneIndex == plan.Rooms[i].ZoneIndex) continue;
+                    Vector2[] bb = plan.Rooms[j].Outline;
+                    if (bb == null || bb.Length < 3) continue;
+                    Vector2[] ip = PolyGeom.IntersectConvex(a, bb);
+                    if (ip == null || ip.Length < 3) continue;
+                    if (PolyGeom.Area(ip) > 0.05f) crossPairs++;
+                }
+            }
+
+            Debug.Log("[ZFOVL] seed=" + seed + " boundaryRoom pairs=" + bPairs + " area=" + bArea.ToString("F2")
+                + " max=" + bMax.ToString("F2") + " worstRoom=" + bWorstRoom + " zone=" + bWorstZone
+                + " | corridorCorridor pairs=" + cPairs + " area=" + cArea.ToString("F2") + " max=" + cMax.ToString("F2")
+                + " | crossZoneRoomPairs=" + crossPairs);
+
+            Assert.LessOrEqual(max, ZoneFill.OverlapTol,
+                Tag(seed) + "任意两间房的多边形交面积应 ≤ " + ZoneFill.OverlapTol + "㎡；max=" + max
+                + "（房间 " + worstI + "/" + worstJ + "），对数 " + pairs);
+            Assert.LessOrEqual(total, ZoneFill.OverlapTol * 0.5f,
+                Tag(seed) + "重叠总面积应为 0；实际 " + total + "㎡（对数 " + pairs + "）");
+            Assert.GreaterOrEqual(occupied / (pieceArea - pieceSkipped), 0.95f,
+                Tag(seed) + "房间+走廊的并集面积占区域面积应 ≥95%；实际 " + occupied + "/" + (pieceArea - pieceSkipped));
+        }
+
         // ------------------------------------------------------------ 4. 覆盖率
 
         [Test]
@@ -715,6 +974,18 @@ namespace EscapeFromWork.Tests
                 if (c.Role == CorridorRole.ZoneSub && c.Rect.X > -901f && c.Rect.X < -899f) corridorKept = true;
             }
             Assert.IsTrue(corridorKept, "Fill 清掉了调用方已有的走廊");
+        }
+
+        static int RoleIdx(CorridorRole role)
+        {
+            switch (role)
+            {
+                case CorridorRole.ZoneMain: return 0;
+                case CorridorRole.ZoneSub: return 1;
+                case CorridorRole.Boundary: return 2;
+                case CorridorRole.LandmarkRing: return 3;
+                default: return -1;
+            }
         }
     }
 }

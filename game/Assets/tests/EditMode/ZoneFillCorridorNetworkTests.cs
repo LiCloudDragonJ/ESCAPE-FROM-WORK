@@ -71,6 +71,19 @@ namespace EscapeFromWork.Tests
             return -1;
         }
 
+        /// <summary>这条区内走廊是否与某条边界走廊共享 ≥2m 的边（cal3/cal9 的"就近接边界"判据）。</summary>
+        static bool AttachesToBoundary(FloorPlan plan, Corridor c)
+        {
+            if (c.Outline == null || c.Outline.Length < 3) return false;
+            for (int i = 0; i < plan.ZoneBoundaries.Count; i++)
+            {
+                Corridor b = plan.ZoneBoundaries[i];
+                if (b.Outline == null || b.Outline.Length < 3) continue;
+                if (PolyGeom.FindSharedEdge(c.Outline, b.Outline, 0.05f, 2f).HasValue) return true;
+            }
+            return false;
+        }
+
         static int NormalRoomsOf(FloorPlan plan, int zoneIndex)
         {
             int n = 0;
@@ -572,6 +585,15 @@ namespace EscapeFromWork.Tests
                 }
 
                 string tag = Tag(seed) + "区域 " + z + "（" + zone.Grammar + "，" + zone.Area.ToString("F0") + "㎡）";
+                // cal9：<2600㎡ 的小区域按规格不出主街（只出 1–2 条 2.7m 带），单独断言。
+                if (stats[z].PieceArea < ZoneFill.SmallZoneArea)
+                {
+                    Assert.AreEqual(0, stats[z].MainBands,
+                        tag + " 小区域（" + stats[z].PieceArea.ToString("F0") + "㎡）不应出主街，实际 MainBands="
+                        + stats[z].MainBands);
+                    Assert.AreEqual(0, mains, tag + " 小区域不应有 Main=true 的走廊片");
+                    continue;
+                }
                 // 一条带被 N 个凸块切成 N 片是正常的，所以"带数"用 stats 记的规划值，片数只用来判非空。
                 Assert.AreEqual(1, stats[z].MainBands, tag + " 主廊带数应为 1，实际 " + stats[z].MainBands);
                 Assert.GreaterOrEqual(stats[z].SubBands, 0, tag + " 支廊带数不应为负");
@@ -666,8 +688,8 @@ namespace EscapeFromWork.Tests
             for (int z = 0; z < plan.ZoneRegions.Count; z++)
             {
                 ZoneFill.ZoneFillStats st = stats[z];
-                // 太小的区域放不下 2–3 段折线，跳过（seed 里通常只有 1 个区这么小）。
-                if (st.PieceArea < 400f) continue;
+                // cal9：<2600㎡ 的小区域按规格不出主街，主街折线只在大区里断言。
+                if (st.PieceArea < ZoneFill.SmallZoneArea) continue;
 
                 string tag = Tag(seed) + "区域 " + z + "（" + plan.ZoneRegions[z].Grammar + "，"
                     + st.PieceArea.ToString("F0") + "㎡）主街 ";
@@ -796,6 +818,89 @@ namespace EscapeFromWork.Tests
             string s = "；朝向分箱(0-10/10-20/…)：";
             for (int i = 0; i < bins.Length; i++) s += bins[i] + (i + 1 < bins.Length ? "/" : "");
             return s;
+        }
+
+        // ------------------------------------------------------------ 12. cal9：小区域必须还能用（有值班室/有走廊）
+
+        [Test]
+        public void SmallZonesStayUsable([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            int checkedZones = 0;
+            for (int z = 0; z < plan.ZoneRegions.Count; z++)
+            {
+                ZoneFill.ZoneFillStats st = stats[z];
+                if (st.PieceArea <= 0f) continue;
+                if (st.PieceArea >= ZoneFill.SmallZoneArea) continue;
+
+                Zone zone = plan.ZoneRegions[z];
+                string tag = Tag(seed) + "小区域 " + z + "（" + zone.Grammar + "，" + st.PieceArea.ToString("F0")
+                    + "㎡，主题 " + zone.Theme + "，普通房 " + st.Rooms + " 间）";
+
+                int normalRooms = 0;
+                float normalArea = 0f;
+                for (int i = 0; i < plan.Rooms.Count; i++)
+                {
+                    Room room = plan.Rooms[i];
+                    if (room.ZoneIndex != z || room.Type != RoomType.Normal) continue;
+                    normalRooms++;
+                    normalArea += PolyGeom.Area(room.Outline);
+                }
+                float share = normalArea / Mathf.Max(1f, st.PieceArea);
+
+                Assert.GreaterOrEqual(normalRooms, 1, tag + " 至少要留 1 间普通房（值班室/控制室）");
+                // 规格第 3/4 条：要么普通房占比 ≥25%，要么整区被标成服务区（主题必须是 Utilities/Infrastructure）。
+                bool usable = share >= 0.25f - 1e-3f
+                    || zone.Theme == FloorTheme.Utilities
+                    || zone.Theme == FloorTheme.Infrastructure;
+                Assert.IsTrue(usable, tag + " 普通房占比 " + (share * 100f).ToString("F1")
+                    + "%，既没到 25% 也没被标成服务区主题（当前 " + zone.Theme + "）");
+                if (share < 0.10f)
+                {
+                    Assert.IsTrue(zone.Theme == FloorTheme.Utilities || zone.Theme == FloorTheme.Infrastructure,
+                        tag + " 普通房占比 <10%，主题必须改成服务类，实际 " + zone.Theme);
+                }
+
+                Assert.GreaterOrEqual(st.CorridorsPerZone, 1, tag + " 至少要保留 1 条区内走廊");
+                int attached = 0;
+                for (int i = 0; i < plan.Corridors.Count; i++)
+                {
+                    Corridor c = plan.Corridors[i];
+                    if (c.Outline == null || c.Outline.Length < 3) continue;
+                    if (ZoneOfCorridor(plan, c) != z) continue;
+                    if (AttachesToBoundary(plan, c)) attached++;
+                }
+                Assert.GreaterOrEqual(attached, 1, tag + " 区内走廊必须至少有一条接到边界走廊/过渡带");
+                checkedZones++;
+            }
+            Assert.Greater(checkedZones, 0, Tag(seed) + "没有任何 <2600㎡ 的小区域可测（样本不足）");
+        }
+
+        // ------------------------------------------------------------ 13. cal9：小区域不出主街
+
+        [Test]
+        public void SmallZonesHaveNoMainStreet([Values(1, 7, 42)] int seed)
+        {
+            List<ZoneFill.ZoneFillStats> stats;
+            FloorPlan plan = Build(seed, out stats);
+
+            int checkedZones = 0;
+            for (int z = 0; z < plan.ZoneRegions.Count; z++)
+            {
+                ZoneFill.ZoneFillStats st = stats[z];
+                if (st.PieceArea <= 0f || st.PieceArea >= ZoneFill.SmallZoneArea) continue;
+
+                string tag = Tag(seed) + "小区域 " + z + "（" + plan.ZoneRegions[z].Grammar + "，"
+                    + st.PieceArea.ToString("F0") + "㎡）";
+                Assert.AreEqual(0, st.MainSegments, tag + " 不该有主街折线，实际 " + st.MainSegments + " 段");
+                Assert.AreEqual(0, st.MainBands, tag + " 不该有主廊带，实际 " + st.MainBands + " 条");
+                Assert.GreaterOrEqual(st.SubBands, 1, tag + " 至少要出 1 条 2.7m 带");
+                Assert.LessOrEqual(st.SubBands, 2, tag + " 最多 2 条带，实际 " + st.SubBands + " 条");
+                checkedZones++;
+            }
+            Assert.Greater(checkedZones, 0, Tag(seed) + "没有任何 <2600㎡ 的小区域可测（样本不足）");
         }
     }
 }
