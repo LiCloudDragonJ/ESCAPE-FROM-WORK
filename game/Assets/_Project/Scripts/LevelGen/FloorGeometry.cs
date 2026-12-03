@@ -459,8 +459,13 @@ namespace EscapeFromWork.LevelGen
             boxes.Clear();
             CollectShellBoxes(plan, boxes);
             if (UsePolyWalls) PolyWallBuilder.Collect(plan, boxes);
-            else CollectWallBoxes(plan, boxes);
-            FillWallSlivers(plan, boxes);
+            else
+            {
+                CollectWallBoxes(plan, boxes);
+                // FillWallSlivers 只看 Size.x/Size.z 就假定墙是轴对齐的（完全不读 Yaw），
+                // 多边形墙大半是斜的，它会沿轴向补出几十上百块悬空薄板；多边形路径已做共线合并，不需要补缝。
+                FillWallSlivers(plan, boxes);
+            }
             List<BoxSpec> wallBoxes = new List<BoxSpec>(boxes);
             AddBoxes(wall, boxes);
 
