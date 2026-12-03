@@ -165,6 +165,275 @@ namespace EscapeFromWork.EditorTools
 
         // ---------- 全层平面图 ----------
 
+        /// <summary>
+        /// 用户要的"走廊间距体检"图：同一份区域方案画两次——
+        /// 左：走廊按角色上高对比色（主街橙 / 支廊黄 / 边界蓝 / 过渡带青），房间统一深灰，一眼看出哪两条走廊挨着；
+        /// 右：把所有"中间夹不够 2 排房间"的走廊对用红色连杆标出来并编号，日志给出每对的间距与来源。
+        /// 只加新图（plan-N-corridorgap.png），既有渲染路径不动。
+        /// </summary>
+        [MenuItem("Escape From Work/Survey/Capture Corridor Gap")]
+        public static void CaptureCorridorGap()
+        {
+            System.IO.Directory.CreateDirectory(Path());
+            int[] seeds = { 1, 7, 42 };
+            for (int i = 0; i < seeds.Length; i++)
+            {
+                int seed = seeds[i];
+                FloorSpec spec = FloorSpec.Default(seed);
+                FloorPlan plan = FloorGenerator.Generate(spec);
+                plan.Rooms.Clear();
+                plan.Corridors.Clear();
+                plan.Landmarks.Clear();
+                plan.Extractions.Clear();
+                plan.ExtractionCandidates.Clear();
+                plan.SpawnZones.Clear();
+                plan.Props.Clear();
+                plan.Signs.Clear();
+
+                RaidThemePlan themes = RaidThemePlan.Draw(seed);
+                spec.RaidThemes = themes;
+                ZonePartition.Split(plan, spec, new System.Random(seed * 4517 + 97), themes);
+                ZoneConnect.Carve(plan, new System.Random(seed * 4517 + 97));
+                plan.Corridors.AddRange(plan.ZoneBoundaries);
+                ZoneFill.Fill(plan, spec, new System.Random(seed * 4517 + 97));
+
+                Save(Path() + "plan-" + seed + "-corridorgap.png", RenderCorridorGap(plan, 2400, 1920));
+            }
+        }
+
+        static Color32 GapRoom = new Color32(0x3A, 0x40, 0x4A, 255);     // 房间：中性深灰
+        static Color32 GapMain = new Color32(0xFF, 0x8A, 0x1F, 255);     // 主街：橙
+        static Color32 GapSub = new Color32(0xFF, 0xD4, 0x3A, 255);      // 支廊：黄
+        static Color32 GapBoundary = new Color32(0x3A, 0x7B, 0xF0, 255); // 边界走廊：蓝
+        static Color32 GapTransition = new Color32(0x2E, 0xC8, 0xB0, 255);// 过渡带：青
+        static Color32 GapVest = new Color32(0xE0, 0x7A, 0xC8, 255);     // 门斗/服务：粉
+        static Color32 GapBad = new Color32(0xFF, 0x3B, 0x3B, 255);      // 挨太近的走廊对：红
+
+        /// <summary>
+        /// 判定"两条走廊挨得太近"：取两条走廊片中心线上各采样若干点，若存在一对点距离 &lt; GapMinDist，
+        /// 且两片不是同一条走廊被切开的相邻段（共享端点 &lt;2.5m 视为同一条），就记为"夹不够房间"的坏对。
+        /// 间距只看走廊片本身的几何，不看中间到底有没有房间——所以量的是"布局"，不是"结果"。
+        /// 两条走廊**相交/相接**（最短距离 &lt; GapTouching）不算坏对：那是路口或接口，不是"挨着"。
+        /// </summary>
+        public const float GapMinDist = 18f;      // 两条走廊中心线最小距离（≈ 2 排进深 8m 的房间 + 一条 2.4m 走廊）
+        public const float GapSameRun = 2.5f;     // 端点相接小于这个值视为同一条走廊的两段，不配对
+        public const float GapTouching = 6f;      // 小于这个距离视为相交/相接（路口），不算坏对
+
+        struct GapPair { public int A, B; public float Dist; public Vector2 Pa, Pb; }
+
+        static List<GapPair> FindCloseCorridorPairs(FloorPlan plan)
+        {
+            List<GapPair> pairs = new List<GapPair>();
+            int n = plan.Corridors.Count;
+            // 每条走廊片：中心线两端点（按 Dir 投影 Outline 的极值）
+            Vector2[] a = new Vector2[n], b = new Vector2[n];
+            for (int i = 0; i < n; i++)
+            {
+                Corridor c = plan.Corridors[i];
+                Vector2[] o = c.Outline;
+                if (o == null || o.Length < 3)
+                {
+                    a[i] = new Vector2(c.Rect.X, c.Rect.Y);
+                    b[i] = a[i];
+                    continue;
+                }
+                Vector2 dir = c.Dir.sqrMagnitude > 1e-6f ? c.Dir.normalized : Vector2.right;
+                Vector2 perp = new Vector2(-dir.y, dir.x);
+                float sMin = float.MaxValue, sMax = float.MinValue, tSum = 0f;
+                for (int v = 0; v < o.Length; v++)
+                {
+                    float s = Vector2.Dot(o[v], dir);
+                    sMin = Mathf.Min(sMin, s);
+                    sMax = Mathf.Max(sMax, s);
+                    tSum += Vector2.Dot(o[v], perp);
+                }
+                float tMid = tSum / o.Length;
+                a[i] = dir * sMin + perp * tMid;
+                b[i] = dir * sMax + perp * tMid;
+            }
+
+            for (int i = 0; i < n; i++)
+            {
+                for (int j = i + 1; j < n; j++)
+                {
+                    // 端点相接 → 同一条走廊的相邻段，跳过
+                    bool joined = false;
+                    Vector2[][] ends = { new[] { a[i], b[i] }, new[] { a[j], b[j] } };
+                    for (int u = 0; u < 2 && !joined; u++)
+                        for (int v = 0; v < 2 && !joined; v++)
+                            if (Vector2.Distance(ends[0][u], ends[1][v]) < GapSameRun) joined = true;
+                    if (joined) continue;
+
+                    // 线段最短距离（采样 12 点对 12 点足够画图用）
+                    float best = float.MaxValue;
+                    Vector2 pa = a[i], pb = a[j];
+                    const int S = 12;
+                    for (int u = 0; u <= S; u++)
+                    {
+                        Vector2 p = Vector2.Lerp(a[i], b[i], u / (float)S);
+                        for (int v = 0; v <= S; v++)
+                        {
+                            Vector2 q = Vector2.Lerp(a[j], b[j], v / (float)S);
+                            float d = Vector2.Distance(p, q);
+                            if (d < best) { best = d; pa = p; pb = q; }
+                        }
+                    }
+                    // 相交/路口（中心线几乎碰到）不是坏对
+                    if (best < GapTouching) continue;
+                    if (best < GapMinDist)
+                        pairs.Add(new GapPair { A = i, B = j, Dist = best, Pa = pa, Pb = pb });
+                }
+            }
+            pairs.Sort((p, q) => p.Dist.CompareTo(q.Dist));
+            return pairs;
+        }
+
+        static string RoleName(Corridor c)
+        {
+            if (c.Vestibule) return "vestibule";
+            if (c.Role == CorridorRole.Boundary) return "boundary";
+            if (c.Role == CorridorRole.ZoneMain) return "main";
+            if (c.Role == CorridorRole.ZoneSub) return "sub";
+            if (c.Role == CorridorRole.LandmarkRing) return "ring";
+            return c.Main ? "main?" : "sub?";
+        }
+
+        static Texture2D RenderCorridorGap(FloorPlan plan, int W, int H)
+        {
+            Color32[] px = new Color32[W * H];
+            for (int i = 0; i < px.Length; i++) px[i] = Bg;
+            float sx = W / plan.Spec.Width;
+            float sy = H / plan.Spec.Height;
+            FillEnvelope(px, W, H, plan, sx, sy, Floor);
+
+            // 过渡带先铺
+            for (int i = 0; i < plan.Transitions.Count; i++)
+            {
+                ZoneTransition t = plan.Transitions[i];
+                if (t.Poly == null || t.Poly.Length < 3) continue;
+                FillSpace(px, W, H, PolyGeom.BoundsOf(t.Poly), t.Poly, sx, sy, 0f, 0f, GapTransition);
+            }
+
+            // 房间统一中性灰
+            for (int i = 0; i < plan.Rooms.Count; i++)
+            {
+                Room r = plan.Rooms[i];
+                FillSpace(px, W, H, r.Rect, r.Outline, sx, sy, 0f, 0f, GapRoom);
+            }
+
+            // 走廊按角色上色
+            for (int i = 0; i < plan.Corridors.Count; i++)
+            {
+                Corridor c = plan.Corridors[i];
+                Color32 col = c.Vestibule ? GapVest
+                    : c.Role == CorridorRole.Boundary ? GapBoundary
+                    : c.Role == CorridorRole.ZoneMain ? GapMain
+                    : GapSub;
+                FillSpace(px, W, H, c.Rect, c.Outline, sx, sy, 0f, 0f, col);
+            }
+
+            FillRect(px, W, H, plan.Core, sx, sy, CoreCol);
+            for (int i = 0; i < plan.Stairs.Count; i++) FillRect(px, W, H, plan.Stairs[i], sx, sy, StairCol);
+
+            // 坏对：红色连杆（只画连杆与两端圆点，不写数字——2400 宽上图上读不清；明细看日志）
+            List<GapPair> pairs = FindCloseCorridorPairs(plan);
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            int byMainSub = 0, bySubSub = 0, byBoundaryAny = 0, byTransition = 0;
+            sb.AppendLine(string.Format("[CorridorGap] seed={0} corridors={1} rooms={2} closePairs(6..{3:0}m)={4}",
+                plan.Spec.Seed, plan.Corridors.Count, plan.Rooms.Count, GapMinDist, pairs.Count));
+            for (int i = 0; i < pairs.Count; i++)
+            {
+                GapPair p = pairs[i];
+                Corridor ca = plan.Corridors[p.A], cb = plan.Corridors[p.B];
+                string ra = RoleName(ca), rb = RoleName(cb);
+                bool hasBoundary = ra == "boundary" || rb == "boundary";
+                bool hasMain = ra == "main" || rb == "main";
+                if (hasBoundary) byBoundaryAny++;
+                else if (hasMain) byMainSub++;
+                else bySubSub++;
+                sb.AppendLine(string.Format("  #{0} dist={1:0.0}m  [{2}:{3}] <-> [{4}:{5}]  at ({6:0},{7:0})",
+                    i + 1, p.Dist, p.A, ra, p.B, rb, p.Pa.x, p.Pa.y));
+                int x0 = Mathf.RoundToInt(p.Pa.x * sx), y0 = Mathf.RoundToInt(H - p.Pa.y * sy);
+                int x1 = Mathf.RoundToInt(p.Pb.x * sx), y1 = Mathf.RoundToInt(H - p.Pb.y * sy);
+                DrawLineThick(px, W, H, x0, y0, x1, y1, GapBad, 3);
+                DrawDisc(px, W, H, x0, y0, 9, GapBad);
+                DrawDisc(px, W, H, x1, y1, 9, GapBad);
+            }
+            sb.AppendLine(string.Format("  summary: sub<->sub={0}  main<->sub={1}  boundary<->any={2}", bySubSub, byMainSub, byBoundaryAny));
+            Debug.Log(sb.ToString());
+            Texture2D tex = new Texture2D(W, H, TextureFormat.RGBA32, false);
+            tex.name = "SurveyCorridorGap";
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+
+        static void DrawLineThick(Color32[] px, int W, int H, int x0, int y0, int x1, int y1, Color32 col, int th)
+        {
+            int steps = Mathf.Max(Mathf.Abs(x1 - x0), Mathf.Abs(y1 - y0)) + 1;
+            for (int s = 0; s <= steps; s++)
+            {
+                float t = steps == 0 ? 0f : s / (float)steps;
+                int x = Mathf.RoundToInt(Mathf.Lerp(x0, x1, t));
+                int y = Mathf.RoundToInt(Mathf.Lerp(y0, y1, t));
+                for (int dy = -th; dy <= th; dy++)
+                    for (int dx = -th; dx <= th; dx++)
+                    {
+                        if (dx * dx + dy * dy > th * th) continue;
+                        int xx = x + dx, yy = y + dy;
+                        if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+                        px[yy * W + xx] = col;
+                    }
+            }
+        }
+
+        static void DrawDisc(Color32[] px, int W, int H, int cx, int cy, int r, Color32 col)
+        {
+            for (int dy = -r; dy <= r; dy++)
+                for (int dx = -r; dx <= r; dx++)
+                {
+                    if (dx * dx + dy * dy > r * r) continue;
+                    int xx = cx + dx, yy = cy + dy;
+                    if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+                    px[yy * W + xx] = col;
+                }
+        }
+
+        // 3×5 像素数字，够画到 2400 宽的图上读
+        static readonly string[] Digits =
+        {
+            "111101101101111", "010110010010111", "111001111100111", "111001111001111",
+            "101101111001001", "111100111001111", "111100111101111", "111001010010010",
+            "111101111101111", "111101111001111",
+        };
+
+        static void DrawDigit(Color32[] px, int W, int H, int cx, int cy, int value)
+        {
+            string s = value.ToString();
+            int scale = 4;
+            int w = 3 * scale, h = 5 * scale, gap = scale;
+            int total = s.Length * w + (s.Length - 1) * gap;
+            int ox = cx - total / 2, oy = cy - h / 2;
+            Color32 fg = new Color32(255, 255, 255, 255);
+            for (int k = 0; k < s.Length; k++)
+            {
+                string m = Digits[s[k] - '0'];
+                for (int r = 0; r < 5; r++)
+                    for (int c = 0; c < 3; c++)
+                    {
+                        if (m[r * 3 + c] != '1') continue;
+                        for (int dy = 0; dy < scale; dy++)
+                            for (int dx = 0; dx < scale; dx++)
+                            {
+                                int xx = ox + k * (w + gap) + c * scale + dx;
+                                int yy = oy + r * scale + dy;
+                                if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+                                px[yy * W + xx] = fg;
+                            }
+                    }
+            }
+        }
+
         static Texture2D RenderPlan(FloorPlan plan, int W, int H)
         {
             return RenderPlan(plan, W, H, false);
