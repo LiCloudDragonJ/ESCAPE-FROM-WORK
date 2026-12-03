@@ -4,7 +4,7 @@
 
 - 引擎：团结引擎 1.11.1（基座 Unity 2022.3.62t18）+ URP 14.2.0-t1
 - 平台：Windows PC（单机优先，联机预留）
-- 当前阶段：**M1 生成器 + 运行时四层已打通**（固定 4 层 / 每层 30–33k㎡ / 两端出生对端撤离）；生成器骨架重构（区域先行、非轴对齐）已到 WP4a–4e，新管线 `ZonePlanBuilder` 能出图，主路径未切（4d）；规则层与对局规则（`Rules` + `RaidSession`）已完成，M2 战斗、M3 搜打撤的 UI/容器/存档待做
+- 当前阶段：**战略转轨固定黄金地图切片（2026-12-03）**——纯程序化生成器（`LevelGen/` 与 `13-structure-first-spec.md`）已冻结归档，转向「百层巨构世界观 = 4–5 套黄金 4 层母版 × 局内变体」（详见 [15-gold-map-pivot.md](docs/3d-rebuild/15-gold-map-pivot.md)）；首套 4 层可玩切片 `GoldMap01.unity`（25F–28F，真实双跑楼梯 + 挑空中庭 + 玻璃隔断 + T4 四层战术地图 HUD）已接入纯 C# `Rules` 与 `RaidSession`，下一步推进 M2 战斗与 M3 搜打撤容器/背包/结算。
 
 ## 仓库结构
 
@@ -24,9 +24,9 @@ docs/archive/                过期参考资料（AI 3D 生成，已被 10 取�
 ## 打开与运行
 
 1. 用团结引擎 **1.11.1** 打开 `game/`（不要用别的版本，会静默改写 ProjectVersion）。
-2. 白盒：打开 `Assets/_Project/Scenes/Whitebox.unity` → Play → F3 看帧率。
-3. 单层生成：菜单 `Escape From Work/M1/Build 3D Floor Scene` 重建 `FloorTest.unity` → Play；按 M 开地图（区域级迷雾；撤离点门控仍是旧规则，T4 待做）。
-4. 四层一局：打开 `Assets/_Project/Scenes/TowerTest.unity` → Play。站在核心筒里按 **E / Q** 上下一层；调试键 **K** 对自己打 35 点伤害、**H** 用自救针、**G** 拉本端闸、**R** 重开一局（仅在光标锁定时生效，`-towerCapture` / batchmode 下关闭）。
+2. **黄金 1 号图（主推可玩切片）**：打开 `Assets/_Project/Scenes/GoldMap01.unity`（可用菜单 `Escape From Work/GoldMap/Build GoldMap01 Scene` 重建）→ Play。走真实双跑楼梯跨 4 层（25F–28F），站进中央电梯按 **E / Q** 上下切层；按 **M** 开 T4 四层战术迷雾地图（数字 `1–4` 或点左侧楼层条切层）；站在闸台旁按 **E** 拉闸、站进撤离点自动读条；调试键 **K** 对自己打 35 点伤害、**H** 用自救针、**G** 拉本端闸、**R** 重开一局。
+3. 白盒：打开 `Assets/_Project/Scenes/Whitebox.unity` → Play → F3 看帧率。
+4. 旧程序化沙盒（已冻结归档）：`FloorTest.unity`（菜单 `Escape From Work/M1/Build 3D Floor Scene`）与 `TowerTest.unity`（`TowerRuntime` 四层生成）。
 
 ## 测试
 
@@ -75,6 +75,7 @@ Start-Process -FilePath $exe -ArgumentList $args -Wait
 | [09-facilities.md](docs/3d-rebuild/09-facilities.md) | 设施语法库 12 类 × 主题包与验收 |
 | [10-art-pipeline.md](docs/3d-rebuild/10-art-pipeline.md) | 美术管线：Blender 82 道具 / 图生 3D / Unity 导入 |
 | [11-todo-handover.md](docs/3d-rebuild/11-todo-handover.md) | 待办总表、拍板记录、环境坑、分批记录 |
-| [13-structure-first-spec.md](docs/3d-rebuild/13-structure-first-spec.md) | 生成器骨架重构（区域先行 / 非轴对齐）规格与验收 |
+| [13-structure-first-spec.md](docs/3d-rebuild/13-structure-first-spec.md) | 生成器骨架重构（区域先行 / 非轴对齐）规格与验收（2026-12-03 已冻结） |
 | [14-rules-and-run-state.md](docs/3d-rebuild/14-rules-and-run-state.md) | 规则层与对局规则工作包（Rules / RunState / RaidSession） |
+| [15-gold-map-pivot.md](docs/3d-rebuild/15-gold-map-pivot.md) | **战略转轨与「黄金 1 号图（GoldMap01）」规格**（2026-12-03 拍板执行） |
 | [docs/archive/](docs/archive/ai-3d-generation-reference.md) | 归档：AI 3D 在线服务与 MCP 方案参考（已被 10 取代） |

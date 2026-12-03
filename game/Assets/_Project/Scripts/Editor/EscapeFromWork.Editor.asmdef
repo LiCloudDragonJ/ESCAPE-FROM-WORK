@@ -6,6 +6,7 @@
     "EscapeFromWork.Data",
     "EscapeFromWork.LevelGen",
     "EscapeFromWork.Gameplay",
+    "EscapeFromWork.Rules",
     "EscapeFromWork.AI",
     "EscapeFromWork.UI"
   ],

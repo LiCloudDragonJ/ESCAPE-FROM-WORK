@@ -6,6 +6,9 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/_Project/Scenes/GoldMap01.unity
+    guid: d6cce73ca0106c545a2324a7faa28164
+  - enabled: 1
     path: Assets/_Project/Scenes/FloorTest.unity
     guid: 4d96545f7330f684f9a11cc3972fcf83
   - enabled: 1

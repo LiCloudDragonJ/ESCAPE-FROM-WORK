@@ -41,6 +41,9 @@ namespace EscapeFromWork.Gameplay
         PlayerVitals _vitals;
         bool _captureMode;
 
+        public Func<int> FloorIndexProvider { get; set; }
+        public Action OnRestartRequested { get; set; }
+
         public IReadOnlyList<ExtractionChannel> Channels => _channels;
         public IReadOnlyList<GateSwitch> Gates => _gates;
 
@@ -59,7 +62,9 @@ namespace EscapeFromWork.Gameplay
 
         void Start()
         {
-            _captureMode = HasCommandLineArg("-towerCapture");
+            _captureMode = HasCommandLineArg("-towerCapture") || HasCommandLineArg("-goldCapture");
+            if (GetComponent<HandcraftedRaidRuntime>() != null || FindObjectOfType<HandcraftedRaidRuntime>() != null)
+                return;
             if (Tower == null) Tower = FindObjectOfType<TowerRuntime>();
             if (Tower != null && Tower.Raid == null) Tower.Initialize(Tower.Seed);
             if (Run == null && Tower != null && Tower.Raid != null) InitializeFrom(Tower.Raid, LocalSide);
@@ -71,12 +76,11 @@ namespace EscapeFromWork.Gameplay
             if (raid == null) throw new ArgumentNullException(nameof(raid));
             if (Run != null) return;
 
-            Plan = raid;
-            LocalSide = side;
-
             ExtractionPlan plan = raid.Extraction;
             var extractions = new List<ExtractionDescriptor>(plan != null ? plan.Points.Count : 0);
+            var extractionPositions = new List<Vector3>(plan != null ? plan.Points.Count : 0);
             var gates = new List<GateDescriptor>(plan != null ? plan.Gates.Count : 0);
+            var gatePositions = new List<Vector3>(plan != null ? plan.Gates.Count : 0);
             if (plan != null)
             {
                 for (int i = 0; i < plan.Points.Count; i++)
@@ -96,6 +100,7 @@ namespace EscapeFromWork.Gameplay
                             : FallbackChannelSeconds(p.Point.Kind),
                         Label = p.Point.Label,
                     });
+                    extractionPositions.Add(new Vector3(p.Point.Center.x, FloorY(p.FloorIndex), p.Point.Center.y));
                 }
                 for (int i = 0; i < plan.Gates.Count; i++)
                 {
@@ -106,47 +111,81 @@ namespace EscapeFromWork.Gameplay
                         FloorIndex = g.FloorIndex,
                         Controls = SideOf(g.ControlsEnd),
                     });
+                    gatePositions.Add(new Vector3(g.Center.x, FloorY(g.FloorIndex), g.Center.y));
                 }
             }
 
+            InitializeFromDescriptors(raid.Seed, side, extractions, extractionPositions, gates, gatePositions);
+            Plan = raid;
+        }
+
+        /// <summary>从与生成器无关的撤离点/闸点描述直接初始化对局规则和场景交互点。</summary>
+        public void InitializeFromDescriptors(
+            int seed,
+            SpawnSide side,
+            IReadOnlyList<ExtractionDescriptor> extractions,
+            IReadOnlyList<Vector3> extractionPositions,
+            IReadOnlyList<GateDescriptor> gates,
+            IReadOnlyList<Vector3> gatePositions)
+        {
+            if (Run != null) return;
+
+            LocalSide = side;
             var config = new RunConfig
             {
                 LocalSide = side,
-                Rng = new System.Random(raid.Seed * 31 + 7),
+                Rng = new System.Random(unchecked(seed * 31 + 7)),
             };
             Run = new RunState(config, extractions, gates);
             Run.Raised += OnRaidEvent;
             Run.AddMember("local", 1);
             Run.Start();
 
-            SpawnProxies(plan);
+            SpawnProxiesFromDescriptors(extractions, extractionPositions, gates, gatePositions);
             BindPlayer();
         }
 
-        void SpawnProxies(ExtractionPlan plan)
+        void SpawnProxiesFromDescriptors(
+            IReadOnlyList<ExtractionDescriptor> extractions,
+            IReadOnlyList<Vector3> extractionPositions,
+            IReadOnlyList<GateDescriptor> gates,
+            IReadOnlyList<Vector3> gatePositions)
         {
-            if (plan == null) return;
-            for (int i = 0; i < plan.Points.Count; i++)
+            if (extractions != null)
             {
-                PlannedExtraction p = plan.Points[i];
-                if (SideOf(p.OwnerEnd) != LocalSide) continue;
-                var go = new GameObject("Extraction_" + p.Id);
-                go.transform.SetParent(transform, false);
-                go.transform.position = new Vector3(p.Point.Center.x, FloorY(p.FloorIndex), p.Point.Center.y);
-                ExtractionChannel channel = go.AddComponent<ExtractionChannel>();
-                channel.Init(this, Run, p.Id, go.transform.position);
-                _channels.Add(channel);
+                for (int i = 0; i < extractions.Count; i++)
+                {
+                    ExtractionDescriptor p = extractions[i];
+                    if (p == null || p.Owner != LocalSide) continue;
+                    Vector3 pos = extractionPositions != null && i < extractionPositions.Count
+                        ? extractionPositions[i]
+                        : Vector3.zero;
+                    var go = new GameObject("Extraction_" + p.Id);
+                    go.transform.SetParent(transform, false);
+                    go.transform.position = pos;
+                    ExtractionChannel channel = go.AddComponent<ExtractionChannel>();
+                    channel.Init(this, Run, p.Id, pos);
+                    _channels.Add(channel);
+                }
             }
+
             // 两个闸点房都建：对端的闸被拉下只会改变对端可用性，但它是世界里真实存在的房间。
-            for (int i = 0; i < plan.Gates.Count; i++)
+            if (gates != null)
             {
-                ExtractionGate g = plan.Gates[i];
-                var go = new GameObject("Gate_" + g.Id);
-                go.transform.SetParent(transform, false);
-                go.transform.position = new Vector3(g.Center.x, FloorY(g.FloorIndex), g.Center.y);
-                GateSwitch gate = go.AddComponent<GateSwitch>();
-                gate.Init(this, Run, g.Id, go.transform.position);
-                _gates.Add(gate);
+                for (int i = 0; i < gates.Count; i++)
+                {
+                    GateDescriptor g = gates[i];
+                    if (g == null) continue;
+                    Vector3 pos = gatePositions != null && i < gatePositions.Count
+                        ? gatePositions[i]
+                        : Vector3.zero;
+                    var go = new GameObject("Gate_" + g.Id);
+                    go.transform.SetParent(transform, false);
+                    go.transform.position = pos;
+                    GateSwitch gate = go.AddComponent<GateSwitch>();
+                    gate.Init(this, Run, g.Id, pos);
+                    _gates.Add(gate);
+                }
             }
         }
 
@@ -164,10 +203,13 @@ namespace EscapeFromWork.Gameplay
             Hint = null;
             if (Run == null) return;
 
-            if (Tower != null)
+            int floor = FloorIndexProvider != null
+                ? FloorIndexProvider()
+                : (Tower != null ? Tower.ActiveFloor : -1);
+            if (floor >= 0)
             {
-                Run.LocalFloor = Tower.ActiveFloor;
-                Run.VisitFloor(Tower.ActiveFloor);
+                Run.LocalFloor = floor;
+                Run.VisitFloor(floor);
             }
 
             Run.Tick(Time.deltaTime);
@@ -212,6 +254,12 @@ namespace EscapeFromWork.Gameplay
             Run = null;
             Plan = null;
             Hint = null;
+
+            if (OnRestartRequested != null)
+            {
+                OnRestartRequested();
+                return;
+            }
 
             if (Tower == null) Tower = FindObjectOfType<TowerRuntime>();
             if (Tower == null) return;
